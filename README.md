@@ -22,6 +22,17 @@ Jellyfin's scheduled plugin update installs new versions. Restart Jellyfin to st
 
 The plugin also corrects the running time of DVD images, which Jellyfin often shows as a minute or so. It does this at startup, once a day and whenever a movie is refreshed. Locked movies are left alone.
 
+## A menu disc next to a separate film
+If a movie's folder has a DVD image and an ordinary video file, the disc supplies the menus and extras, and the film plays from the video file in Jellyfin's own player. When the film ends or you go back, the disc menu returns. The film can be blanked in the image to save space.
+
+    Example Movie (1982)
+    ├── Example Movie (1982) - Film.mkv
+    └── Example Movie (1982) - Menu.iso
+
+Jellyfin shows these as one movie. Other file names work too if the folder holds only those two, but Jellyfin then lists them separately.
+
+The disc's film is the title as long as the video file. In a blanked image it's the one with the same number of chapters, so keep the chapters when blanking. Scene selection uses the video file's chapters.
+
 ## Controls
 - **Menus:** arrow keys and Enter, or the mouse.
 - **Film:** the buttons match Jellyfin's player: chapters, skip, favorite, subtitles, audio, volume, speed, picture in picture and full screen. Keys: Space to pause, left/right to skip back 10 or forward 30 seconds, up/down for volume, Page Up/Down for chapters, Esc or M for the disc menu, F for full screen.

@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.6.0.0",
+        "changelog": "A menu-only DVD image can now use a separate film. Put it next to the movie's MKV: the disc supplies the menus and extras, and the film plays from the MKV in Jellyfin's own player. Going back returns to the disc menu.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.6.0.0/disc-menus_0.6.0.0.zip",
+        "checksum": "9ef4f06470e6b26181a5a35c91a7f179",
+        "timestamp": "2026-12-15T20:44:47Z"
+      },
+      {
         "version": "0.5.0.0",
         "changelog": "Jellyfin now remembers your place in a DVD film and marks it as watched. If you stopped partway, Play asks whether to resume or go to the disc menu. Trailers and extras don't count.",
         "targetAbi": "12.4.0.0",

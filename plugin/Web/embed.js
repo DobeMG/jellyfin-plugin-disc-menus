@@ -24,7 +24,7 @@
     loading = true;
     try {
       const r = await fetch(player + '/Discs', { headers: { Authorization: `MediaBrowser Token="${now}"` } });
-      if (r.ok) { discs = new Set((await r.json()).map(d => d.id)); token = now; loaded = Date.now(); }
+      if (r.ok) { discs = new Set((await r.json()).flatMap(d => d.ids)); token = now; loaded = Date.now(); }
     } catch { /* Play keeps working as usual. */ } finally { loading = false; }
   }
 
@@ -34,6 +34,44 @@
     }
     return button.closest('[data-id]')?.dataset.id || null;
   }
+
+  // ---- a film kept as its own file, shown by Jellyfin's player ------------
+  const inPlayer = () => location.hash.startsWith('#/video');
+  const toDisc = (what, more) => overlay?.frame.contentWindow?.postMessage({ discMenus: what, ...more }, location.origin);
+
+  async function playFilm({ itemId, sourceId, at, audio, subtitle }) {
+    const mine = overlay;
+    mine.film = { from: location.hash, ended: false, shown: false };
+    try {
+      const headers = { Authorization: `MediaBrowser Token="${currentToken()}"` }, root = new URL('../', player + '/');
+      const device = window.ApiClient?.deviceId?.();
+      const sessions = await (await fetch(new URL('Sessions', root), { headers })).json();
+      const here = sessions.find(s => s.DeviceId === device && s.UserId === window.ApiClient.getCurrentUserId());
+      const query = new URLSearchParams({ playCommand: 'PlayNow', itemIds: itemId, mediaSourceId: sourceId, startPositionTicks: Math.round(at * 1e7) });
+      if (audio !== undefined) query.set('audioStreamIndex', audio);
+      if (subtitle !== undefined) query.set('subtitleStreamIndex', subtitle);
+      const r = await fetch(new URL(`Sessions/${here.Id}/Playing?${query}`, root), { method: 'POST', headers });
+      if (!r.ok) throw new Error(r.status);
+      setTimeout(() => { if (overlay === mine && mine.film && !mine.film.shown) { mine.film = null; toDisc('failed'); } }, 15000);
+    } catch { if (overlay === mine) { mine.film = null; toDisc('failed'); } }
+  }
+
+  // Returns whether the change of page belongs to the film, so the disc has to stay open.
+  function followFilm() {
+    const film = overlay?.film;
+    if (!film) return false;
+    if (inPlayer()) {
+      film.shown = true; overlay.box.style.visibility = 'hidden'; document.documentElement.style.overflow = overlay.scroll;
+      return true;
+    }
+    if (!film.shown) return location.hash === film.from;
+    if (location.hash !== film.from) return false;
+    overlay.film = null; overlay.box.style.visibility = ''; document.documentElement.style.overflow = 'hidden';
+    overlay.frame.contentWindow.focus(); toDisc('back', { ended: film.ended });
+    return true;
+  }
+  document.addEventListener('ended', e => { if (overlay?.film?.shown && e.target instanceof HTMLVideoElement) overlay.film.ended = true; }, true);
+  document.addEventListener('playing', e => { if (overlay?.film && e.target instanceof HTMLVideoElement) overlay.film.ended = false; }, true);
 
   function close() {
     if (!overlay) return;
@@ -73,13 +111,23 @@
     if (!overlay || e.origin !== location.origin || e.source !== overlay.frame.contentWindow) return;
     const button = overlay.back;
     if (e.data?.discMenus === 'close') close();
+    if (e.data?.discMenus === 'film') playFilm(e.data);
     if (e.data?.discMenus === 'normal') {
       close(); bypass = true;
       try { button.click(); } finally { bypass = false; }
     }
   });
 
-  addEventListener('hashchange', () => { close(); refresh(); });
+  // Jellyfin doesn't announce every change of page, so look at the address as well.
+  let page = location.hash;
+  function pageChanged() {
+    if (location.hash === page) return;
+    page = location.hash;
+    if (!followFilm()) close();
+    refresh();
+  }
+  addEventListener('hashchange', pageChanged);
+  setInterval(pageChanged, 150);
   setInterval(refresh, 3000);
   refresh();
 })();

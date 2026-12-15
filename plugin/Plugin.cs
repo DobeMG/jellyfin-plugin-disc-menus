@@ -44,6 +44,7 @@ public class ServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection services, IServerApplicationHost host)
     {
         services.AddSingleton<SessionManager>();
+        services.AddSingleton<DiscLibrary>();
         services.AddSingleton<IStartupFilter, WebIntegration>();
     }
 }

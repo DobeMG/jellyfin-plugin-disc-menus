@@ -11,6 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.DiscMenus;
 
+public sealed record DiscTitle(int Number, double Seconds, int Chapters);
+
 /// <summary>
 /// Reads the film's length from the disc. Jellyfin estimates it from the start of the image, which is
 /// usually a short clip, so a DVD image tends to show a running time of a minute or so.
@@ -18,7 +20,7 @@ namespace Jellyfin.Plugin.DiscMenus;
 public static class RunningTime
 {
     private static readonly TimeSpan _limit = TimeSpan.FromSeconds(60);
-    private static readonly ConcurrentDictionary<string, (DateTime Modified, long Ticks, int Title)> _known = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (DateTime Modified, IReadOnlyList<DiscTitle> Titles)> _known = new(StringComparer.Ordinal);
 
     /// <summary>Corrects the item in memory. Returns whether anything changed.</summary>
     public static async Task<bool> CorrectAsync(Video item, ILogger logger, CancellationToken cancellation)
@@ -71,18 +73,24 @@ public static class RunningTime
         }
     }
 
-    private static bool IsReadError(Exception e)
+    internal static bool IsReadError(Exception e)
         => e is DiscException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception;
 
     private static async Task<(long Ticks, int Title)> ReadAsync(string path, CancellationToken cancellation)
     {
+        var film = (await TitlesAsync(path, cancellation).ConfigureAwait(false)).MaxBy(t => t.Seconds)!;
+        return (TimeSpan.FromSeconds(film.Seconds).Ticks, film.Number);
+    }
+
+    public static async Task<IReadOnlyList<DiscTitle>> TitlesAsync(string path, CancellationToken cancellation)
+    {
         var modified = File.GetLastWriteTimeUtc(path);
         if (_known.TryGetValue(path, out var known) && known.Modified == modified)
         {
-            return (known.Ticks, known.Title);
+            return known.Titles;
         }
 
-        using var process = DiscSession.Start(SessionManager.HelperPath(), ["length", path], stdin: false);
+        using var process = DiscSession.Start(SessionManager.HelperPath(), ["titles", path], stdin: false);
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -90,18 +98,25 @@ public static class RunningTime
         try
         {
             var text = await process.StandardOutput.ReadToEndAsync(timeout.Token).ConfigureAwait(false);
-            var parts = text.Trim().Split(' ');
-            if (parts.Length != 2
-                || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-                || !double.IsFinite(seconds)
-                || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var title))
+            var titles = new List<DiscTitle>();
+            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (line.Split(' ') is [var n, var length, var parts]
+                    && int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                    && double.TryParse(length, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                    && int.TryParse(parts, NumberStyles.None, CultureInfo.InvariantCulture, out var chapters))
+                {
+                    titles.Add(new DiscTitle(number, seconds, chapters));
+                }
+            }
+
+            if (titles.Count == 0)
             {
                 throw new DiscException("The disc's list of titles couldn't be read.");
             }
 
-            var ticks = TimeSpan.FromSeconds(seconds).Ticks;
-            _known[path] = (modified, ticks, title);
-            return (ticks, title);
+            _known[path] = (modified, titles);
+            return titles;
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {

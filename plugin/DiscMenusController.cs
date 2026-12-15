@@ -17,7 +17,7 @@ namespace Jellyfin.Plugin.DiscMenus;
 /// </summary>
 [ApiController]
 [Route("DiscMenus")]
-public class DiscMenusController(SessionManager sessions, ILibraryManager library, IUserManager users, IUserDataManager userData, ILogger<DiscMenusController> logger) : ControllerBase
+public class DiscMenusController(SessionManager sessions, ILibraryManager library, IUserManager users, IUserDataManager userData, DiscLibrary discs, ILogger<DiscMenusController> logger) : ControllerBase
 {
     [HttpGet]
     [AllowAnonymous]
@@ -45,18 +45,14 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
             return Forbid();
         }
 
-        var items = library.GetItemList(new InternalItemsQuery(user)
-        {
-            IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Video, BaseItemKind.Episode, BaseItemKind.MusicVideo],
-            VideoTypes = [VideoType.Iso, VideoType.Dvd],
-            Recursive = true
-        });
         var list = new JsonArray();
-        foreach (var item in items.Where(i => DiscType.IsDvd(i.Path)).OrderBy(i => i.SortName, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var disc in discs.All(user).DistinctBy(d => d.ShownId).OrderBy(d => d.Image.SortName, StringComparer.CurrentCultureIgnoreCase))
         {
+            var item = library.GetItemById<Video>(disc.ShownId, user) ?? disc.Image;
             list.Add(new JsonObject
             {
                 ["id"] = item.Id.ToString("N"),
+                ["ids"] = new JsonArray([.. disc.Ids.Select(i => JsonValue.Create(i.ToString("N")))]),
                 ["name"] = item.Name,
                 ["year"] = item.ProductionYear,
                 ["image"] = item.HasImage(ImageType.Primary)
@@ -77,7 +73,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
             return NotFound();
         }
 
-        if (item.VideoType is not (VideoType.Iso or VideoType.Dvd) || !DiscType.IsDvd(item.Path))
+        if (discs.Find(itemId, user!) is not { } disc)
         {
             return Failed("This isn't a DVD image. Blu-ray menus aren't supported yet.");
         }
@@ -85,15 +81,17 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         var lang = language is { Length: 2 } && language.All(char.IsAsciiLetterLower) ? language : "en";
         try
         {
-            var session = await sessions.OpenAsync(item.Path, lang, UserId()).ConfigureAwait(false);
-            session.Film = await RunningTime.FilmAsync(item, logger, HttpContext.RequestAborted).ConfigureAwait(false);
-            var stopped = session.Film > 0 ? userData.GetUserData(user!, item)?.PlaybackPositionTicks ?? 0 : 0;
+            var session = await sessions.OpenAsync(disc.Image.Path, lang, UserId()).ConfigureAwait(false);
+            var file = await DescribeFilmAsync(disc, user!).ConfigureAwait(false);
+            session.Film = file is not null ? 0 : await RunningTime.FilmAsync(disc.Image, logger, HttpContext.RequestAborted).ConfigureAwait(false);
+            var stopped = session.Film > 0 ? userData.GetUserData(user!, disc.Image)?.PlaybackPositionTicks ?? 0 : 0;
             return Json(new JsonObject
             {
                 ["session"] = session.Id,
                 ["name"] = item.Name,
                 ["film"] = session.Film,
-                ["resume"] = TimeSpan.FromTicks(stopped).TotalSeconds,
+                ["resume"] = file is not null ? (double)file["resume"]! : TimeSpan.FromTicks(stopped).TotalSeconds,
+                ["file"] = file,
                 ["state"] = session.State!.DeepClone()
             });
         }
@@ -227,6 +225,19 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         Response.Headers.CacheControl = "no-store";
         await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), key, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
         return new EmptyResult();
+    }
+
+    private async Task<JsonObject?> DescribeFilmAsync(Disc disc, Jellyfin.Database.Implementations.Entities.User user)
+    {
+        try
+        {
+            return await discs.DescribeFilmAsync(disc, user, HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (Exception e) when (RunningTime.IsReadError(e))
+        {
+            logger.LogWarning(e, "Couldn't match {Path} with its film", disc.Image.Path);
+            return null;
+        }
     }
 
     private async Task<ActionResult> Send(string id, string command)

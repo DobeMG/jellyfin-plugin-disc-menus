@@ -9,9 +9,10 @@
   let busy = false, dragging = false, revealing = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
   const params = new URLSearchParams(location.search);
   const embedded = params.has('embed') && window.parent !== window;   // shown on top of Jellyfin by embed.js
-  const tell = what => window.parent.postMessage({ discMenus: what }, location.origin);
+  const tell = (what, more) => window.parent.postMessage({ discMenus: what, ...more }, location.origin);
   const overlays = new Map(), looped = new Set();
   let problem = false, itemId = null, speed = 1;
+  let file = null, away = false;                  // the film's own video file, and whether Jellyfin's player is showing it
   let film = 0, watching = false, reported = 0;   // the film's title number, and whether Jellyfin is following it
   // The running title's subtitles. 'hidden' still shows the ones a disc forces, like translated signs.
   let subs = { stream: -1, hidden: true, key: '', after: 0, items: [], shown: '' }, remembered = null, polling = false;
@@ -56,7 +57,8 @@
   }
 
   function afterSegments() {
-    if (state.end === 'title') playTitle(state.next.start);
+    if (state.end === 'title' && file?.titles.includes(state.next.title)) playFile(fileStart(state.next));
+    else if (state.end === 'title') playTitle(state.next.start);
     else if (state.end === 'loop') playSegment(state.loopSegment, state.loopAt);
     else if (state.end === 'stop') { close(); toast('The disc has finished.'); }
     // 'still': the last frame stays up until a button is pressed.
@@ -103,6 +105,39 @@
     start(); video.playbackRate = speed;
     if (fresh && title.title === film) { watching = true; report(''); } else report('/Progress');
   }
+
+  // ---- a film kept as its own file ------------------------------------------
+  // The disc only supplies the menus then. Jellyfin's player shows the file, and this page waits behind it.
+  const fileStart = next => file.whole ? next.start : next.part > 1 ? file.chapters[next.part - 1] ?? 0 : 0;
+
+  // Follows a language picked in the disc's menu. Otherwise Jellyfin's own preferences apply.
+  function fileStreams(next) {
+    const same = (a, b) => { try { return !!a && !!b && Intl.getCanonicalLocales(a)[0] === Intl.getCanonicalLocales(b)[0]; } catch { return false; } };
+    const sound = next?.audio.find(a => a.physical === next.activeAudio), text = next?.activeSubtitle >= 0 && next.subtitles.find(s => s.physical === (next.activeSubtitle & 31));
+    const audio = sound && sound.lang !== next.audio[0].lang ? file.streams.find(s => s.audio && same(s.lang, sound.lang)) : null;
+    const subtitle = text ? file.streams.find(s => !s.audio && same(s.lang, text.lang)) : null;
+    return { audio: audio?.index, subtitle: subtitle?.index };
+  }
+
+  function playFile(at, next) {
+    if (!embedded) { close(); toast('Open this movie in Jellyfin and press Play there. Its film is a separate file that plays in Jellyfin.'); return; }
+    video.pause(); video.removeAttribute('src'); delete video.dataset.clip; video.load();
+    mode = 'idle'; menu = null; ctx.clearRect(0, 0, 720, 576); $('player').classList.remove('in-title'); $('loading').hidden = true;
+    $('spinner').hidden = false; away = true;
+    tell('film', { itemId: file.itemId, sourceId: file.sourceId, at, ...fileStreams(next === undefined ? state.next : next) });
+  }
+
+  addEventListener('message', async e => {
+    if (!embedded || e.source !== window.parent || e.origin !== location.origin || !away) return;
+    if (e.data?.discMenus === 'failed') { away = false; $('spinner').hidden = true; state ? await command('Menu') : close(); toast("Jellyfin's player didn't start the film."); }
+    if (e.data?.discMenus !== 'back') return;
+    away = false; $('player').focus(); wake();
+    // A film that ended continues as the disc says, usually to a menu. One that was stopped goes to the menu.
+    await command(e.data.ended && state.end === 'title' ? 'Finish' : 'Menu');
+    $('spinner').hidden = mode !== 'idle';
+  });
+  // The server closes discs that nobody uses for a while.
+  setInterval(() => { if (away && session) fetch(`DiscMenus/Sessions/${session}/Subtitles?key=none&stream=0`).catch(() => {}); }, 240000);
 
   // ---- place and watched status ---------------------------------------------
   // Jellyfin keeps these itself, by its own rules, from the same reports its own player sends.
@@ -427,6 +462,7 @@
     const id = session, answer = go => () => { endAsking(); $('player').focus(); if (session === id) go(); };
     $('resume-menu').onclick = answer(() => enter(reply.state));
     $('resume-film').onclick = answer(async () => {
+      if (file) { state = reply.state; playFile(reply.resume, null); return; }
       $('spinner').hidden = false;
       try {
         const next = (await api('POST', `Sessions/${id}/Film`)).state;
@@ -507,14 +543,14 @@
       const reply = await api('POST', `Sessions?itemId=${encodeURIComponent(id)}&language=${navigator.language.slice(0, 2).toLowerCase()}`);
       session = reply.session; document.title = $('name').textContent = reply.name; itemId = id; showFavorite(false); favorite(false);
       $('notice').hidden = true; $('library').hidden = true; $('player').hidden = false; $('player').focus(); wake();
-      film = reply.film;
+      film = reply.film; file = reply.file;
       if (reply.resume > 0 && !params.has('fresh')) askResume(reply); else enter(reply.state);
     } catch (e) { toast(e.message); $('normal').hidden = false; } finally { busy = false; }
   }
 
   function close() {
     const id = session;
-    stopWatching(); endAsking();
+    stopWatching(); endAsking(); away = false; $('spinner').hidden = true;
     epoch++; clearTimeout(holdTimer);
     closeChoices(); mode = 'idle'; session = null; title = null; menu = null;
     if (document.pictureInPictureElement) document.exitPictureInPicture();

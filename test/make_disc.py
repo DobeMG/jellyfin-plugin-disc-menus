@@ -3,8 +3,10 @@
 import os, subprocess, shutil, sys
 from PIL import Image, ImageDraw, ImageFont
 os.environ["VIDEO_FORMAT"] = "NTSC"
+# python3 make_disc.py blank ->  "Menu Only Disc.iso": the film is blanked to 4 seconds but keeps its chapters, and
+#                                "Menu Only Film.mkv" holds the real one
 # python3 make_disc.py long  ->  "Long Menu Disc.iso" with a 60 s interlaced main menu, like many commercial discs
-LONG = "long" in sys.argv
+LONG = "long" in sys.argv; BLANK = "blank" in sys.argv
 T = "/tmp/disc"; shutil.rmtree(T, True); os.makedirs(T); os.chdir(T)
 F = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 def run(*a, **k): subprocess.run(a, check=True, **k)
@@ -51,7 +53,13 @@ def subtitles(name, label, stream):
     open("s.xml", "w").write(f"<subpictures><stream>{items}</stream></subpictures>")
     with open(name, "rb") as i, open("t.mpg", "wb") as o: run("spumux", "-s", str(stream), "s.xml", stdin=i, stdout=o)
     os.replace("t.mpg", name)
-subtitles("main.mpg", "English", 0); subtitles("main.mpg", "French", 1)
+if BLANK:
+    film("film.mpg", "FILM FROM MKV", 60, "0x305010", [440, 880])
+    open("ch.txt", "w").write(";FFMETADATA1\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1\nSTART={a}\nEND={a + 15}\n" for a in (0, 15, 30, 45)))
+    ff("-i", "film.mpg", "-i", "ch.txt", "-map", "0:v", "-map", "0:a", "-map_metadata", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+       "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre", "/work/test/media/Menu Only Film.mkv")
+    film("main.mpg", "BLANKED", 4, "0x000000", [440, 880])
+else: subtitles("main.mpg", "English", 0); subtitles("main.mpg", "French", 1)
 menu("root", "THE LONG HARBOR", [
     ("play", "Play movie", 60, 130, "extras", "scenes", "play", "play"),
     ("scenes", "Scene selection", 60, 200, "play", "extras", "scenes", "scenes"),
@@ -71,9 +79,9 @@ open("disc.xml", "w").write("""<dvdauthor dest="dvd" jumppad="yes">
 </menus></vmgm>
 <titleset><titles><video format="ntsc" aspect="16:9"/><pgc><vob file="intro.mpg"/><post>call vmgm menu 1;</post></pgc></titles></titleset>
 <titleset><menus><pgc entry="root"><pre>jump vmgm menu 1;</pre></pgc></menus><titles><video format="ntsc" aspect="16:9"/><audio lang="en"/><audio lang="fr"/><subpicture lang="en"/><subpicture lang="fr"/>
- <pgc><vob file="main.mpg" chapters="0,0:15,0:30,0:45"/><post>call vmgm menu 1;</post></pgc></titles></titleset>
+ <pgc><vob file="main.mpg" chapters="CHAPTERS"/><post>call vmgm menu 1;</post></pgc></titles></titleset>
 <titleset><menus><pgc entry="root"><pre>jump vmgm menu 3;</pre></pgc></menus><titles><video format="ntsc" aspect="16:9"/><pgc><vob file="ex1.mpg"/><post>call vmgm menu 3;</post></pgc><pgc><vob file="ex2.mpg"/><post>call vmgm menu 3;</post></pgc></titles></titleset>
-</dvdauthor>""")
+</dvdauthor>""".replace("CHAPTERS", "0,0:01,0:02,0:03" if BLANK else "0,0:15,0:30,0:45"))
 run("dvdauthor", "-x", "disc.xml")
 os.makedirs("/work/test/media", exist_ok=True)
-run("genisoimage", "-quiet", "-dvd-video", "-V", "HARBOR", "-o", f"/work/test/media/{'Long Menu' if LONG else 'Harbor Test'} Disc.iso", "dvd")
+run("genisoimage", "-quiet", "-dvd-video", "-V", "HARBOR", "-o", f"/work/test/media/{'Long Menu' if LONG else 'Menu Only' if BLANK else 'Harbor Test'} Disc.iso", "dvd")

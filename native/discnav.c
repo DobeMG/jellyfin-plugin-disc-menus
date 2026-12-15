@@ -12,8 +12,8 @@
  *       quit
  * discnav dump <disc> <title> <pgcn> <pgn> <startMs>
  *     Writes one program chain to stdout as an MPEG program stream.
- * discnav length <disc>
- *     Prints the longest title's length in seconds and its number.
+ * discnav titles <disc>
+ *     Prints each title's number, length in seconds and number of chapters.
  *
  * The VM runs ahead of the viewer: it collects menu clips until the disc waits (a still),
  * repeats itself (a loop) or starts a title, then stops until the next command.
@@ -516,19 +516,20 @@ static int dump_mode(const char *disc, int title, int pgcn, int pgn, int ms) {
   return rc;
 }
 
-/* The longest title is the film: prints its length in seconds and its number. */
-static int length_mode(const char *disc) {
-  int32_t titles = 0; uint64_t best = 0; int film = 0;
+/* Prints one line per title: its number, length in seconds and number of chapters. */
+static int titles_mode(const char *disc) {
+  int32_t titles = 0;
   if (dvdnav_open(&nav, disc) != DVDNAV_STATUS_OK) return 2;
   if (dvdnav_get_number_of_titles(nav, &titles) != DVDNAV_STATUS_OK) return 3;
   for (int t = 1; t <= titles; t++) {
-    uint64_t *times = NULL, dur = 0;
-    if (dvdnav_describe_title_chapters(nav, t, &times, &dur) && dur > best) { best = dur; film = t; }
+    uint64_t *times = NULL, dur = 0; int32_t parts = 0;
+    if (!dvdnav_describe_title_chapters(nav, t, &times, &dur)) dur = 0;
     free(times);
+    if (dvdnav_get_number_of_parts(nav, t, &parts) != DVDNAV_STATUS_OK) parts = 0;
+    fprintf(out, "%d %.3f %d\n", t, dur / 90000.0, parts);
   }
-  fprintf(out, "%.3f %d\n", best / 90000.0, film);
   fflush(out); dvdnav_close(nav);
-  return best ? 0 : 4;
+  return titles ? 0 : 4;
 }
 
 static int run(int argc, char **argv) {
@@ -539,8 +540,8 @@ static int run(int argc, char **argv) {
 #endif
   if (argc >= 4 && !strcmp(argv[1], "menu")) return menu_mode(argv[2], argv[3], argc > 4 ? argv[4] : "en");
   if (argc == 7 && !strcmp(argv[1], "dump")) return dump_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), atoi(argv[6]));
-  if (argc == 3 && !strcmp(argv[1], "length")) return length_mode(argv[2]);
-  fprintf(stderr, "usage: discnav menu <disc> <outdir> [lang] | dump <disc> <title> <pgcn> <pgn> <startMs> | length <disc>\n");
+  if (argc == 3 && !strcmp(argv[1], "titles")) return titles_mode(argv[2]);
+  fprintf(stderr, "usage: discnav menu <disc> <outdir> [lang] | dump <disc> <title> <pgcn> <pgn> <startMs> | titles <disc>\n");
   return 1;
 }
 
