@@ -46,6 +46,9 @@ public sealed class DiscSession : IDisposable
 
     public JsonNode? State { get; private set; }
 
+    /// <summary>Gets or sets the subtitles of the newest title stream.</summary>
+    public SubtitleFeed? Subtitles { get; set; }
+
     public TimeSpan Idle => Volatile.Read(ref _streams) > 0
         ? TimeSpan.Zero
         : TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastUsed));

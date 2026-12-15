@@ -124,15 +124,18 @@ static void decode_field(const uint8_t *d, int size, int off, int x0, int x1, in
   }
 }
 
+static void clut_rgb(uint32_t c, int *rgb) {
+  double y = 1.164 * ((int)((c >> 16) & 255) - 16), cr = (int)((c >> 8) & 255) - 128, cb = (int)(c & 255) - 128;
+  double v[3] = { y + 1.596 * cr, y - 0.813 * cr - 0.391 * cb, y + 2.018 * cb };
+  for (int k = 0; k < 3; k++) rgb[k] = v[k] < 0 ? 0 : v[k] > 255 ? 255 : (int)(v[k] + .5);
+}
+
 /* Colours are r,g,b,a with a in 0..15, for pixel values 0..3. */
 static void print_colors(uint32_t v) {
   fputc('[', out);
   for (int i = 0; i < 4; i++) {
-    uint32_t c = clut[(v >> (16 + 4 * i)) & 15];
-    double y = 1.164 * ((int)((c >> 16) & 255) - 16), cr = (int)((c >> 8) & 255) - 128, cb = (int)(c & 255) - 128;
-    double rgb[3] = { y + 1.596 * cr, y - 0.813 * cr - 0.391 * cb, y + 2.018 * cb };
-    fprintf(out, "%s[", i ? "," : "");
-    for (int k = 0; k < 3; k++) fprintf(out, "%d,", rgb[k] < 0 ? 0 : rgb[k] > 255 ? 255 : (int)(rgb[k] + .5));
+    int c[3]; clut_rgb(clut[(v >> (16 + 4 * i)) & 15], c);
+    fprintf(out, "%s[%d,%d,%d,", i ? "," : "", c[0], c[1], c[2]);
     fprintf(out, "%d]", (int)((v >> (4 * i)) & 15));
   }
   fputc(']', out);
@@ -176,6 +179,59 @@ static void finish_spu(int stream) {
   spus[nspus++] = (spu_t){ id, nsegs - 1, stream, sp[stream].pts };
 }
 
+/* ---- subtitles while dumping a title ------------------------------------ */
+
+static double vobu_at;            /* where the current VOBU starts in the output, in seconds */
+static uint32_t vobu_ptm;         /* the same moment on the disc's own clock */
+static double spu_at[32];
+
+static uint32_t pes_pts(const uint8_t *t) {
+  return (uint32_t)((uint64_t)(t[0] >> 1 & 7) << 30 | (uint32_t)t[1] << 22 | (uint32_t)(t[2] >> 1) << 15 | (uint32_t)t[3] << 7 | t[4] >> 1);
+}
+
+/* Sound is stored next to slightly later pictures, so a jump lands on sound from before its first
+ * picture. True for those packs; leaving them out makes sound and picture start together. */
+static int early_audio(const uint8_t *b, uint32_t start) {
+  static uint8_t ready[256];
+  int p = 14 + (b[13] & 7);
+  if (b[p] || b[p + 1] || b[p + 2] != 1 || p + 9 + b[p + 8] >= BLOCK) return 0;
+  int id = b[p + 3];
+  if (id == 0xbd) id = b[p + 9 + b[p + 8]];
+  else if (id < 0xc0 || id > 0xdf) return 0;
+  if (id < 0x80 || id > 0xdf || ready[id]) return 0;
+  if (vobu_at > 2 || ((b[p + 7] & 0x80) && (int32_t)(pes_pts(b + p + 9) - start) >= 0)) ready[id] = 1;
+  return !ready[id];
+}
+
+static void print_clut(void);
+
+/* Prints "@spu <stream> <seconds> <base64>" in one write, so it can't mix with library messages. */
+static void print_spu(int s) {
+  static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  static char line[65536 * 4 / 3 + 64];
+  print_clut();
+  const uint8_t *d = sp[s].data; int n = sp[s].want, p = snprintf(line, 64, "@spu %d %.3f ", s, spu_at[s]);
+  for (int i = 0; i < n; i += 3) {
+    uint32_t v = d[i] << 16 | (i + 1 < n ? d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0);
+    line[p++] = b64[v >> 18]; line[p++] = b64[v >> 12 & 63];
+    line[p++] = i + 1 < n ? b64[v >> 6 & 63] : '='; line[p++] = i + 2 < n ? b64[v & 63] : '=';
+  }
+  line[p++] = '\n';
+  fwrite(line, 1, p, stderr);
+}
+
+static void print_clut(void) {
+  static uint32_t last[16]; static int printed;
+  if (printed && !memcmp(last, clut, sizeof clut)) return;
+  memcpy(last, clut, sizeof clut); printed = 1;
+  char line[256]; int p = snprintf(line, sizeof line, "@clut "), c[3];
+  for (int i = 0; i < 16; i++) { clut_rgb(clut[i], c); p += snprintf(line + p, sizeof line - p, "%02x%02x%02x", c[0], c[1], c[2]); }
+  line[p++] = '\n';
+  fwrite(line, 1, p, stderr);
+}
+
+static void (*on_spu)(int) = finish_spu;
+
 static void scan_spu(const uint8_t *b) {
   int p = 14 + (b[13] & 7);
   while (p + 9 < BLOCK && !b[p] && !b[p + 1] && b[p + 2] == 1) {
@@ -186,13 +242,13 @@ static void scan_spu(const uint8_t *b) {
       if (q < end && (b[q] & 0xe0) == 0x20) {
         int s = b[q] & 31, n = end - q - 1;
         if (b[p + 7] & 0x80) {
-          const uint8_t *t = b + p + 9;
-          sp[s].pts = (uint32_t)((uint64_t)(t[0] >> 1 & 7) << 30 | (uint32_t)t[1] << 22 | (uint32_t)(t[2] >> 1) << 15 | (uint32_t)t[3] << 7 | t[4] >> 1);
+          sp[s].pts = pes_pts(b + p + 9);
+          spu_at[s] = vobu_at + (int32_t)(sp[s].pts - vobu_ptm) / 90000.0;
           sp[s].have = 0; sp[s].want = n >= 2 ? b[q + 1] << 8 | b[q + 2] : 0;
         }
         if (sp[s].want && sp[s].have + n <= (int)sizeof sp[s].data) {
           memcpy(sp[s].data + sp[s].have, b + q + 1, n); sp[s].have += n;
-          if (sp[s].have >= sp[s].want) { finish_spu(s); sp[s].want = 0; }
+          if (sp[s].have >= sp[s].want) { on_spu(s); sp[s].want = 0; }
         }
       }
     }
@@ -227,6 +283,14 @@ static void print_title(void) {
     int base = a.audio_format == 0 ? 0x80 : a.audio_format == 6 ? 0x88 : a.audio_format == 4 ? 0xa0 : 0x1c0;
     fprintf(out, "%s{\"physical\":%d,\"streamId\":%d,\"channels\":%d,\"lang\":", first ? "" : ",", phys, base + phys, a.channels + 1);
     jstr(a.lang_type ? lang2(a.lang_code, lb) : ""); fputc('}', out); first = 0;
+  }
+  fprintf(out, "],\"activeSubtitle\":%d,\"subtitles\":[", dvdnav_get_active_spu_stream(nav));
+  for (int i = 0, first = 1; i < 32; i++) {
+    int8_t phys = dvdnav_get_spu_logical_stream(nav, i);
+    subp_attr_t a;
+    if (phys < 0 || dvdnav_get_spu_attr(nav, i, &a) != DVDNAV_STATUS_OK) continue;
+    fprintf(out, "%s{\"physical\":%d,\"kind\":%d,\"lang\":", first ? "" : ",", phys, a.code_extension);
+    jstr(a.type == 1 ? lang2(a.lang_code, lb) : ""); fputc('}', out); first = 0;
   }
   fprintf(out, "]}");
 }
@@ -415,7 +479,8 @@ static int menu_mode(const char *disc, const char *dir, const char *lang) {
 }
 
 static int dump_mode(const char *disc, int title, int pgcn, int pgn, int ms) {
-  int32_t t, p, g; uint32_t pos, len, prev = 0; int writing = 0, started = 0, rc = 0;
+  int32_t t, p, g; uint32_t pos, len, prev = 0, vobu_end = 0, first = 0; int writing = 0, started = 0, rc = 0;
+  on_spu = print_spu;
   if (dvdnav_open(&nav, disc) != DVDNAV_STATUS_OK) return 2;
   dvdnav_set_readahead_flag(nav, 1);
   dvdnav_set_PGC_positioning_flag(nav, 1);
@@ -424,6 +489,7 @@ static int dump_mode(const char *disc, int title, int pgcn, int pgn, int ms) {
     if (!fetch()) { fprintf(stderr, "%s\n", dvdnav_err_to_string(nav)); rc = 4; break; }
     if (ev == DVDNAV_STOP) break;
     if (ev == DVDNAV_WAIT) dvdnav_wait_skip(nav);
+    if (ev == DVDNAV_SPU_CLUT_CHANGE) { memcpy(clut, block, sizeof clut); }
     if (ev == DVDNAV_STILL_FRAME) { if (((dvdnav_still_event_t *)block)->length == 255) break; dvdnav_still_skip(nav); }
     if (ev == DVDNAV_NAV_PACKET) {
       if (!dvdnav_is_domain_vts(nav)) { if (started) break; continue; }
@@ -434,8 +500,14 @@ static int dump_mode(const char *disc, int title, int pgcn, int pgn, int ms) {
       dvdnav_current_title_program(nav, &t, &p, &g);
       if (p != pgcn) break;
       if (dvdnav_get_position(nav, &pos, &len) == DVDNAV_STATUS_OK) { if (writing && pos < prev) break; prev = pos; }
+      /* The disc's clock can jump between cells, so add up playing time instead. */
+      pci_t *pci = dvdnav_get_current_nav_pci(nav);
+      if (writing) vobu_at += (int32_t)(vobu_end - vobu_ptm) / 90000.0;
+      vobu_ptm = pci->pci_gi.vobu_s_ptm; vobu_end = pci->pci_gi.vobu_e_ptm;
+      if (!writing) first = vobu_ptm;
       writing = 1;
     }
+    if (writing && ev == DVDNAV_BLOCK_OK) { scan_spu(block); if (early_audio(block, first)) continue; }
     if (writing && (ev == DVDNAV_BLOCK_OK || ev == DVDNAV_NAV_PACKET) && fwrite(block, 1, BLOCK, out) != BLOCK) break;
   }
   fflush(out); dvdnav_close(nav);

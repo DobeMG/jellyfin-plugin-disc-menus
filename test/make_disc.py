@@ -39,6 +39,19 @@ film("intro.mpg", "INTRO LOGO", 3, "0x400040", [220])
 film("main.mpg", "MAIN FEATURE", 60, "0x103050", [440, 880])
 film("ex1.mpg", "MAKING OF", 8, "0x105020", [550])
 film("ex2.mpg", "TRAILER", 6, "0x502010", [660])
+def subtitles(name, label, stream):
+    """Adds a subtitle every 5 seconds, each visible for 3 seconds from x:01."""
+    items = ""
+    for i, t in enumerate(range(1, 58, 5)):
+        im = Image.new("RGBA", (720, 480), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.fontmode = "1"
+        text = f"{label} {t}-{t + 3}"; f = ImageFont.truetype(F, 30)
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)): d.text((250 + dx, 410 + dy), text, font=f, fill=(0, 0, 0, 255))
+        d.text((250, 410), text, font=f, fill=(255, 255, 255, 255)); im.save(f"s{stream}_{i}.png")
+        items += f'<spu start="00:00:{t:02d}.00" end="00:00:{t + 3:02d}.00" image="s{stream}_{i}.png"/>'
+    open("s.xml", "w").write(f"<subpictures><stream>{items}</stream></subpictures>")
+    with open(name, "rb") as i, open("t.mpg", "wb") as o: run("spumux", "-s", str(stream), "s.xml", stdin=i, stdout=o)
+    os.replace("t.mpg", name)
+subtitles("main.mpg", "English", 0); subtitles("main.mpg", "French", 1)
 menu("root", "THE LONG HARBOR", [
     ("play", "Play movie", 60, 130, "extras", "scenes", "play", "play"),
     ("scenes", "Scene selection", 60, 200, "play", "extras", "scenes", "scenes"),
@@ -53,11 +66,11 @@ menu("extras", "SPECIAL FEATURES", [
 open("disc.xml", "w").write("""<dvdauthor dest="dvd" jumppad="yes">
 <vmgm><fpc>jump title 1;</fpc><menus><video format="ntsc" aspect="16:9" widescreen="nopanscan"/>
  <pgc entry="title"><vob file="root.mpg"/><button name="play">jump titleset 2 title 1;</button><button name="scenes">jump menu 2;</button><button name="extras">jump menu 3;</button><post>jump menu 1;</post></pgc>
- <pgc><vob file="scenes.mpg" pause="inf"/><button name="s1">jump titleset 2 title 1 chapter 1;</button><button name="s2">jump titleset 2 title 1 chapter 2;</button><button name="s3">jump titleset 2 title 1 chapter 3;</button><button name="s4">jump titleset 2 title 1 chapter 4;</button><button name="back">jump menu 1;</button></pgc>
+ <pgc><vob file="scenes.mpg" pause="inf"/><button name="s1">jump titleset 2 title 1 chapter 1;</button><button name="s2">jump titleset 2 title 1 chapter 2;</button><button name="s3">jump titleset 2 title 1 chapter 3;</button><button name="s4">{subtitle=65; jump titleset 2 title 1 chapter 4;}</button><button name="back">jump menu 1;</button></pgc>
  <pgc><vob file="extras.mpg" pause="inf"/><button name="e1">jump titleset 3 title 1;</button><button name="e2">jump titleset 3 title 2;</button><button name="back">jump menu 1;</button></pgc>
 </menus></vmgm>
 <titleset><titles><video format="ntsc" aspect="16:9"/><pgc><vob file="intro.mpg"/><post>call vmgm menu 1;</post></pgc></titles></titleset>
-<titleset><menus><pgc entry="root"><pre>jump vmgm menu 1;</pre></pgc></menus><titles><video format="ntsc" aspect="16:9"/><audio lang="en"/><audio lang="fr"/>
+<titleset><menus><pgc entry="root"><pre>jump vmgm menu 1;</pre></pgc></menus><titles><video format="ntsc" aspect="16:9"/><audio lang="en"/><audio lang="fr"/><subpicture lang="en"/><subpicture lang="fr"/>
  <pgc><vob file="main.mpg" chapters="0,0:15,0:30,0:45"/><post>call vmgm menu 1;</post></pgc></titles></titleset>
 <titleset><menus><pgc entry="root"><pre>jump vmgm menu 3;</pre></pgc></menus><titles><video format="ntsc" aspect="16:9"/><pgc><vob file="ex1.mpg"/><post>call vmgm menu 3;</post></pgc><pgc><vob file="ex2.mpg"/><post>call vmgm menu 3;</post></pgc></titles></titleset>
 </dvdauthor>""")

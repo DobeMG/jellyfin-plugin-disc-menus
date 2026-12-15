@@ -181,9 +181,25 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         return path is not null && System.IO.File.Exists(path) ? PhysicalFile(path, "application/octet-stream") : NotFound();
     }
 
+    /// <summary>Subtitles read so far for the title stream that was opened with the same key.</summary>
+    [HttpGet("Sessions/{id}/Subtitles")]
+    [AllowAnonymous]
+    public ActionResult Subtitles(string id, [FromQuery] string key, [FromQuery] int stream, [FromQuery] int after = 0)
+    {
+        var session = sessions.Get(id);
+        if (session is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        var feed = session.Subtitles;
+        return Json(feed?.Key == key ? feed.After(after, stream) : new JsonObject { ["last"] = 0, ["items"] = new JsonArray() });
+    }
+
     [HttpGet("Sessions/{id}/Title.mp4")]
     [AllowAnonymous]
-    public async Task<ActionResult> Title(string id, [FromQuery] double start = 0, [FromQuery] int audio = 0x80)
+    public async Task<ActionResult> Title(string id, [FromQuery] double start = 0, [FromQuery] int audio = 0x80, [FromQuery] string key = "")
     {
         var session = sessions.Get(id);
         if (session?.State?["next"] is not JsonObject title)
@@ -194,7 +210,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         AllowSlowViewers();
         Response.ContentType = "video/mp4";
         Response.Headers.CacheControl = "no-store";
-        await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+        await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), key, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
         return new EmptyResult();
     }
 

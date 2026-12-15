@@ -49,7 +49,7 @@
     box.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#000';
     frame.style.cssText = 'width:100%;height:100%;border:0;display:block';
     frame.title = 'Disc menu';
-    frame.allow = 'autoplay; fullscreen';
+    frame.allow = 'autoplay; fullscreen; picture-in-picture';
     frame.src = `${player}?embed=1&itemId=${encodeURIComponent(id)}`;
     frame.addEventListener('load', () => frame.contentWindow?.focus());
     box.append(frame);

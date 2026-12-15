@@ -142,7 +142,7 @@ public sealed class SessionManager : IDisposable
     }
 
     /// <summary>Streams a title as fragmented MP4, starting at the given second.</summary>
-    public async Task StreamTitleAsync(DiscSession session, JsonNode title, double start, int audio, Stream output, CancellationToken cancellation)
+    public async Task StreamTitleAsync(DiscSession session, JsonNode title, double start, int audio, string key, Stream output, CancellationToken cancellation)
     {
         var (width, height) = Size((int)session.State!["height"]!, (bool)title["wide"]!);
         var ms = (long)(Math.Max(0, start) * 1000);
@@ -155,11 +155,14 @@ public sealed class SessionManager : IDisposable
         [
             "-v", "error", "-f", "mpeg", "-probesize", "20M", "-analyzeduration", "10M", "-i", "pipe:0",
             "-map", "0:v:0", "-map", $"0:i:0x{audio:x}?", .. Video(width, height),
-            "-g", "48", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"
+            // The stream can't describe a late start, so no frame reordering, and silence if sound starts later.
+            "-bf", "0", "-af", "aresample=async=1:first_pts=0", "-g", "48", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"
         ];
         using var dump = DiscSession.Start(HelperPath(), dumpArgs, stdin: false);
         using var ffmpeg = DiscSession.Start(_encoder.EncoderPath, ffmpegArgs, stdin: true);
-        dump.ErrorDataReceived += (_, _) => { };
+        var subtitles = new SubtitleFeed(key);
+        session.Subtitles = subtitles;
+        dump.ErrorDataReceived += (_, e) => subtitles.Read(e.Data);
         dump.BeginErrorReadLine();
         ffmpeg.ErrorDataReceived += (_, e) =>
         {

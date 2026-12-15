@@ -6,12 +6,14 @@
   let mode = 'idle';            // idle | menu | title
   let segment = 0, menu = null, selected = 1, pressed = false;
   let title = null, offset = 0, audioId = 0x80;
-  let busy = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
+  let busy = false, dragging = false, revealing = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
   const params = new URLSearchParams(location.search);
   const embedded = params.has('embed') && window.parent !== window;   // shown on top of Jellyfin by embed.js
   const tell = what => window.parent.postMessage({ discMenus: what }, location.origin);
   const overlays = new Map(), looped = new Set();
-  let problem = false;
+  let problem = false, itemId = null, speed = 1;
+  // The running title's subtitles. 'hidden' still shows the ones a disc forces, like translated signs.
+  let subs = { stream: -1, hidden: true, key: '', after: 0, items: [], shown: '' }, remembered = null, polling = false;
 
   // ---- server -------------------------------------------------------------
   async function api(method, path) {
@@ -60,7 +62,7 @@
 
   function setMode(m, wide) {
     mode = m;
-    $('player').classList.toggle('in-title', m === 'title');
+    $('player').classList.toggle('in-title', m === 'title'); closeChoices();
     $('player').style.setProperty('--ratio', wide ? 16 / 9 : 4 / 3);
   }
 
@@ -78,24 +80,25 @@
 
   function playTitle(at) {
     const fresh = title !== state.next;
+    if (canvas.height !== state.height) canvas.height = state.height;
     title = state.next; menu = null; offset = Math.max(0, at || 0);
     setMode('title', title.wide); ctx.clearRect(0, 0, 720, 576);
     if (fresh) {
-      $('audio').replaceChildren(...title.audio.map((a, i) => {
-        let name = `Track ${i + 1}`;
-        try { if (a.lang) name = new Intl.DisplayNames([navigator.language], { type: 'language' }).of(a.lang); } catch { /* keep the number */ }
-        const channels = { 1: 'mono', 2: 'stereo', 6: '5.1' }[a.channels] || `${a.channels} ch`;
-        return new Option(`${name} (${channels})`, a.streamId);
-      }));
-      $('audio').hidden = title.audio.length < 2;
-      audioId = (title.audio.find(a => a.physical === title.activeAudio) || title.audio[0])?.streamId ?? 0x80;
-      $('audio').value = audioId;
+      $('audio').disabled = title.audio.length < 2;
+      $('subtitles').disabled = !title.subtitles.length;
+      const active = title.activeSubtitle, kept = remembered?.session === session && remembered.title === title.title ? remembered : null;
+      audioId = kept && kept.audio === title.activeAudio ? kept.audioId : (title.audio.find(a => a.physical === title.activeAudio) || title.audio[0])?.streamId ?? 0x80;
+      // A negative number means the disc has subtitles switched off; the rest still says which language it would use.
+      if (!title.subtitles.length) chooseSubtitles(-1, true);
+      else if (kept && kept.subtitle === active) chooseSubtitles(kept.stream, kept.hidden);
+      else chooseSubtitles(active === -1 ? title.subtitles[0].physical : active & 31, active < 0);
       $('seek').max = Math.floor(title.duration);
-      $('marks').replaceChildren(...title.chapters.map(c => new Option('', Math.floor(c))));
+      $('ticks').replaceChildren(...title.chapters.slice(1).map(c => { const t = document.createElement('i'); t.style.left = `${c / title.duration * 100}%`; return t; }));
     }
     video.dataset.clip = 'title';
-    video.src = `DiscMenus/Sessions/${session}/Title.mp4?start=${offset.toFixed(2)}&audio=${audioId}&n=${epoch}`;
-    start();
+    subs = { ...subs, key: String(epoch), after: 0, items: [], shown: '' };
+    video.src = `DiscMenus/Sessions/${session}/Title.mp4?start=${offset.toFixed(2)}&audio=${audioId}&key=${epoch}`;
+    start(); video.playbackRate = speed;
   }
 
   function start() {
@@ -151,9 +154,14 @@
     if (mode === 'title') {
       $('loading').hidden = video.readyState >= 2 || !!video.error;
       const t = position();
-      if (document.activeElement !== $('seek')) $('seek').value = t;
-      $('time').textContent = `${clock(t)} / ${clock(title.duration)}`;
-      $('play').textContent = video.paused ? 'Play' : 'Pause';
+      if (!dragging) $('seek').value = t;
+      fill($('seek'));
+      const shown = +$('seek').value, left = Math.max(0, title.duration - t);
+      $('time').textContent = clock(shown); $('left').textContent = '-' + clock(title.duration - shown);
+      $('seek').setAttribute('aria-valuetext', clock(shown));
+      $('ends').textContent = 'Ends at ' + new Date(Date.now() + left / speed * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      if ($('player').classList.toggle('paused', video.paused) !== ($('play').title === 'Play')) $('play').title = $('play').ariaLabel = video.paused ? 'Play' : 'Pause';
+      drawSubtitles();
       return;
     }
     if (mode !== 'menu') return;
@@ -193,6 +201,92 @@
     ctx.putImageData(img, 0, 0);
   }
 
+  // ---- subtitles ----------------------------------------------------------
+  // Reads one DVD subtitle: its pictures stay packed until shown, its commands become timed steps.
+  function parseSubtitle(item) {
+    const d = Uint8Array.from(atob(item.data), c => c.charCodeAt(0)), u16 = p => d[p] << 8 | d[p + 1];
+    const steps = [];
+    let now = { on: false, forced: false, colors: [0, 0, 0, 0], alpha: [0, 0, 0, 0], box: null, fields: null };
+    for (let p = u16(2), guard = 0; p + 4 <= d.length && guard < 100; guard++) {
+      const at = item.at + u16(p) * 1024 / 90000, next = u16(p + 2);
+      now = { ...now };
+      for (let q = p + 4; q < d.length && d[q] !== 0xff;) {
+        const c = d[q++], nibbles = () => [d[q + 1] & 15, d[q + 1] >> 4, d[q] & 15, d[q] >> 4];
+        if (c === 0) now.on = now.forced = true;
+        else if (c === 1) now.on = true;
+        else if (c === 2) now.on = false;
+        else if (c === 3) { now.colors = nibbles(); q += 2; }
+        else if (c === 4) { now.alpha = nibbles(); q += 2; }
+        else if (c === 5) {
+          now.box = [d[q] << 4 | d[q + 1] >> 4, (d[q + 1] & 15) << 8 | d[q + 2], d[q + 3] << 4 | d[q + 4] >> 4, (d[q + 4] & 15) << 8 | d[q + 5]];
+          q += 6;
+        } else if (c === 6) { now.fields = [u16(q), u16(q + 2)]; q += 4; }
+        else if (c === 7) q += Math.max(2, u16(q));
+        else break;
+      }
+      steps.push({ at, ...now });
+      if (next <= p) break;
+      p = next;
+    }
+    const palette = (item.palette.match(/.{6}/g) || []).map(c => [0, 2, 4].map(k => parseInt(c.slice(k, k + 2), 16)));
+    return { d, steps, palette };
+  }
+
+  function paintSubtitle({ d, palette }, s) {
+    if (!s.box || !s.fields) return;
+    const [x1, x2, y1, y2] = s.box, w = x2 - x1 + 1, h = y2 - y1 + 1;
+    if (w < 1 || h < 1 || w > 720 || h > 576) return;
+    const img = ctx.createImageData(w, h), colors = s.colors.map((c, i) => [...(palette[c] || [255, 255, 255]), s.alpha[i] * 17]);
+    for (let field = 0; field < 2; field++) {
+      let n = s.fields[field] * 2;
+      const nibble = () => { const b = d[n >> 1] || 0; return n++ & 1 ? b & 15 : b >> 4; };
+      for (let y = field; y < h; y += 2) {
+        for (let x = 0; x < w;) {
+          let v = nibble();
+          if (v < 4) { v = v << 4 | nibble(); if (v < 16) { v = v << 4 | nibble(); if (v < 64) v = v << 4 | nibble(); } }
+          const end = v < 4 ? w : Math.min(w, x + (v >> 2));
+          for (; x < end; x++) img.data.set(colors[v & 3], (y * w + x) * 4);
+        }
+        if (n & 1) n++;
+      }
+    }
+    ctx.putImageData(img, x1, y1);
+  }
+
+  function drawSubtitles() {
+    const now = video.currentTime;
+    // Each subtitle replaces the one before it, even if that one never said when to stop.
+    const i = subs.items.findLastIndex(s => s.steps.length && s.steps[0].at <= now);
+    const j = i < 0 ? -1 : subs.items[i].steps.findLastIndex(s => s.at <= now), step = j < 0 ? null : subs.items[i].steps[j];
+    const shown = step?.on && (!subs.hidden || step.forced) ? `${subs.stream} ${i} ${j}` : '';
+    if (shown === subs.shown) return;
+    subs.shown = shown; ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (shown) paintSubtitle(subs.items[i], step);
+  }
+
+  async function pollSubtitles() {
+    if (mode !== 'title' || polling || subs.stream < 0) return;
+    polling = true;
+    const { key, stream } = subs;
+    try {
+      const r = await fetch(`DiscMenus/Sessions/${session}/Subtitles?key=${key}&stream=${stream}&after=${subs.after}`);
+      const data = r.ok ? await r.json() : null;
+      if (data && key === subs.key && stream === subs.stream) {
+        subs.items.push(...data.items.map(parseSubtitle)); subs.after = Math.max(subs.after, data.last);
+      }
+    } catch { /* Tried again in a moment. */ } finally { polling = false; }
+  }
+  // Often until the first ones are in, then now and then: they arrive ahead of the picture.
+  let polls = 0;
+  setInterval(() => { if (!subs.items.length || ++polls % 5 === 0) pollSubtitles(); }, 150);
+
+  function chooseSubtitles(stream, hidden) {
+    if (stream !== subs.stream) subs = { ...subs, stream, after: 0, items: [] };
+    subs.hidden = hidden; subs.shown = '?';
+    $('subtitles').classList.toggle('on', !hidden);
+    pollSubtitles();
+  }
+
   function move(dir) {
     const to = menu?.buttons[selected - 1]?.[dir];
     if (!to || to > menu.buttons.length || busy) return;
@@ -218,8 +312,10 @@
     canvas.style.cursor = b ? 'pointer' : '';
     if (b && b !== selected && !busy) { selected = b; draw(); }
   });
+  canvas.addEventListener('dblclick', () => { if (mode === 'title') full(); });
   canvas.addEventListener('click', e => {
-    if (mode === 'title') { toggle(); return; }
+    if (!$('choices').hidden) { closeChoices(); return; }
+    if (mode === 'title') { if (!revealing) toggle(); return; }
     const b = buttonAt(e);
     if (b && !busy) { selected = b; press(); }
   });
@@ -232,6 +328,77 @@
     t = Math.max(0, Math.floor(t));
     const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
     return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  }
+
+  const fill = range => range.style.setProperty('--at', `${(range.value - range.min) / (range.max - range.min || 1) * 100}%`);
+
+  function languageName(code, fallback) {
+    try { if (code) return new Intl.DisplayNames([navigator.language], { type: 'language' }).of(code); } catch { /* keep the number */ }
+    return fallback;
+  }
+
+  // ---- choices ------------------------------------------------------------
+  let opener = null;
+  function closeChoices(refocus) {
+    if ($('choices').hidden) return;
+    $('choices').hidden = true; $('player').classList.remove('choosing');
+    if (refocus) opener?.focus(); else $('player').focus();
+    opener = null;
+  }
+  function choose(from, list) {
+    if (opener === from) { closeChoices(); return; }
+    opener = from;
+    $('choices').replaceChildren(...list.map(([label, checked, pick]) => {
+      const b = document.createElement('button');
+      b.textContent = label; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', checked);
+      b.addEventListener('click', () => { closeChoices(); pick(); });
+      return b;
+    }));
+    $('choices').hidden = false; $('player').classList.add('choosing');
+    ($('choices').querySelector('[aria-checked=true]') || $('choices').firstChild).focus();
+  }
+
+  // A choice made here lasts until the disc's own menu changes it.
+  const remember = () => { remembered = { session, title: title.title, audio: title.activeAudio, subtitle: title.activeSubtitle, audioId, stream: subs.stream, hidden: subs.hidden }; };
+  const kinds = { 2: 'large', 3: 'children', 5: 'captions', 6: 'large captions', 7: 'children captions', 9: 'forced', 13: 'commentary', 14: 'commentary', 15: 'commentary' };
+  function subtitleChoices() {
+    const list = title.subtitles.filter((s, i, all) => all.findIndex(o => o.physical === s.physical) === i);
+    return [['Off', subs.hidden, () => { chooseSubtitles(subs.stream, true); remember(); }], ...list.map((s, i) => [
+      languageName(s.lang, `Subtitle ${i + 1}`) + (kinds[s.kind] ? ` (${kinds[s.kind]})` : ''),
+      !subs.hidden && subs.stream === s.physical, () => { chooseSubtitles(s.physical, false); remember(); }])];
+  }
+  function audioChoices() {
+    return title.audio.map((a, i) => [
+      `${languageName(a.lang, `Track ${i + 1}`)} (${{ 1: 'mono', 2: 'stereo', 6: '5.1' }[a.channels] || `${a.channels} ch`})`,
+      a.streamId === audioId, () => { audioId = a.streamId; remember(); seek(position()); }]);
+  }
+
+  function setVolume(v, muted) {
+    video.volume = Math.min(1, Math.max(0, v)); video.muted = muted;
+    $('volume').value = muted ? 0 : video.volume * 100; fill($('volume'));
+    $('player').classList.toggle('muted', muted || !video.volume);
+    $('mute').title = $('mute').ariaLabel = muted ? 'Unmute' : 'Mute';
+    try { localStorage.setItem('discMenusVolume', video.volume); } catch { /* not remembered */ }
+  }
+
+  function showFavorite(on) {
+    $('favorite').classList.toggle('on', on);
+    $('favorite').title = $('favorite').ariaLabel = on ? 'Remove from favorites' : 'Add to favorites';
+  }
+  async function favorite(change) {
+    const id = itemId;
+    try {
+      const r = await fetch(change ? `UserFavoriteItems/${id}` : `UserItems/${id}/UserData`, {
+        method: !change ? 'GET' : $('favorite').classList.contains('on') ? 'DELETE' : 'POST', headers: { Authorization: `MediaBrowser Token="${token}"` } });
+      if (!r.ok) throw new Error();
+      const data = await r.json();
+      if (id === itemId) showFavorite(data.IsFavorite);
+    } catch { if (change) toast("Couldn't change the favorite."); }
+  }
+
+  function pip() {
+    if (document.pictureInPictureElement) document.exitPictureInPicture();
+    else video.requestPictureInPicture().catch(() => toast("Picture in picture isn't available right now."));
   }
 
   function wake() {
@@ -251,27 +418,51 @@
   document.addEventListener('keydown', e => {
     if (!session || e.ctrlKey || e.altKey || e.metaKey) return;
     wake();
-    if ($('bar').contains(document.activeElement) && !['Escape', 'm', 'M'].includes(e.key)) return;
+    if (!$('choices').hidden) {
+      const all = [...$('choices').children], i = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (e.key === 'Escape') { e.preventDefault(); closeChoices(true); }
+      if (step) { e.preventDefault(); all[(i + step + all.length) % all.length].focus(); }
+      return;
+    }
+    if (document.activeElement.closest?.('.controls') && !['Escape', 'm', 'M'].includes(e.key)) return;
     const menuKeys = { ArrowUp: () => move('up'), ArrowDown: () => move('down'), ArrowLeft: () => move('left'), ArrowRight: () => move('right'), Enter: press, ' ': press, ...(embedded && { Escape: close }) };
-    const titleKeys = { ' ': toggle, Enter: toggle, ArrowLeft: () => seek(position() - 10), ArrowRight: () => seek(position() + 10), PageUp: () => chapter(1), PageDown: () => chapter(-1), Escape: discMenu, Backspace: discMenu };
+    const titleKeys = { ' ': toggle, Enter: toggle, ArrowLeft: () => seek(position() - 10), ArrowRight: () => seek(position() + 30), ArrowUp: () => setVolume(video.volume + .05, false), ArrowDown: () => setVolume(video.volume - .05, false), PageUp: () => chapter(1), PageDown: () => chapter(-1), Escape: discMenu, Backspace: discMenu };
     const run = (mode === 'title' ? titleKeys : menuKeys)[e.key] || ({ m: discMenu, M: discMenu, f: full, F: full })[e.key];
     if (run) { e.preventDefault(); run(); }
   });
   $('player').addEventListener('mousemove', wake);
-  $('player').addEventListener('pointerdown', wake);
+  // A tap on a touchscreen first brings the controls back, without pausing the film.
+  $('player').addEventListener('pointerdown', e => { revealing = e.pointerType === 'touch' && !$('player').classList.contains('active'); wake(); }, true);
   const button = (id, fn) => $(id).addEventListener('click', () => { fn(); $('player').focus(); });
   button('play', toggle); button('prev', () => chapter(-1)); button('next', () => chapter(1));
   button('menu', discMenu); button('full', full); button('close', close);
   button('start', () => { $('start').hidden = true; start(); });
-  $('seek').addEventListener('change', e => { seek(+e.target.value); $('player').focus(); });
-  $('audio').addEventListener('change', e => { audioId = +e.target.value; seek(position()); $('player').focus(); });
+  button('back', () => seek(position() - 10)); button('ahead', () => seek(position() + 30));
+  button('favorite', () => favorite(true)); button('pip', pip); button('mute', () => setVolume(video.volume || .5, !video.muted));
+  $('subtitles').addEventListener('click', () => choose($('subtitles'), subtitleChoices()));
+  $('audio').addEventListener('click', () => choose($('audio'), audioChoices()));
+  $('settings').addEventListener('click', () => choose($('settings'), [.5, .75, 1, 1.25, 1.5, 2].map(x => [x === 1 ? 'Normal speed' : `${x}x speed`, x === speed, () => { speed = video.playbackRate = x; }])));
+  $('pip').hidden = !document.pictureInPictureEnabled;
+  $('volume').addEventListener('input', e => setVolume(e.target.value / 100, false));
+  $('seek').addEventListener('input', () => { dragging = true; });
+  $('seek').addEventListener('change', e => { dragging = false; seek(+e.target.value); $('player').focus(); });
+  $('track').addEventListener('mousemove', e => {
+    if (mode !== 'title') return;
+    const r = $('ticks').getBoundingClientRect(), at = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), t = at * title.duration;
+    $('hint').textContent = `${clock(t)}${title.chapters.length > 1 ? ` · Chapter ${title.chapters.findLastIndex(c => c <= t) + 1}` : ''}`;
+    $('hint').style.left = `${8 + at * r.width}px`; $('hint').hidden = false;
+  });
+  $('track').addEventListener('mouseleave', () => { $('hint').hidden = true; });
+  let stored = 1;
+  try { stored = parseFloat(localStorage.getItem('discMenusVolume') ?? '1'); } catch { /* full volume */ }
+  setVolume(Number.isFinite(stored) ? stored : 1, false);
 
   async function open(id) {
     if (busy) return;
     busy = true; $('notice').hidden = false; $('notice').textContent = 'Opening the disc…';
     try {
       const reply = await api('POST', `Sessions?itemId=${encodeURIComponent(id)}&language=${navigator.language.slice(0, 2).toLowerCase()}`);
-      session = reply.session; document.title = reply.name;
+      session = reply.session; document.title = $('name').textContent = reply.name; itemId = id; showFavorite(false); favorite(false);
       $('notice').hidden = true; $('library').hidden = true; $('player').hidden = false; $('player').focus(); wake();
       enter(reply.state);
     } catch (e) { toast(e.message); $('normal').hidden = false; } finally { busy = false; }
@@ -280,7 +471,8 @@
   function close() {
     const id = session;
     epoch++; clearTimeout(holdTimer);
-    mode = 'idle'; session = null; title = null; menu = null;
+    closeChoices(); mode = 'idle'; session = null; title = null; menu = null;
+    if (document.pictureInPictureElement) document.exitPictureInPicture();
     video.pause(); video.removeAttribute('src'); delete video.dataset.clip; video.load();
     if (document.fullscreenElement) document.exitFullscreen();
     $('start').hidden = $('loading').hidden = $('toast').hidden = true; $('player').hidden = true; $('library').hidden = false; document.title = 'Disc Menus';
