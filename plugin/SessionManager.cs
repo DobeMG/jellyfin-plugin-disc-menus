@@ -223,7 +223,7 @@ public sealed class SessionManager : IDisposable
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ac", "2"
     ];
 
-    private static string HelperPath()
+    internal static string HelperPath()
     {
         var rid = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" : "osx";
         rid += "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();

@@ -20,6 +20,8 @@ The plugin adds its script to Jellyfin's web page as it is sent. It doesn't chan
 
 Jellyfin's scheduled plugin update installs new versions. Restart Jellyfin to start using them.
 
+The plugin also corrects the running time of DVD images, which Jellyfin often shows as a minute or so. It does this at startup, once a day and whenever a movie is refreshed. Locked movies are left alone.
+
 ## Controls
 - **Menus:** arrow keys and Enter, or the mouse.
 - **Film:** the buttons match Jellyfin's player: chapters, skip, favorite, subtitles, audio, volume, speed, picture in picture and full screen. Keys: Space to pause, left/right to skip back 10 or forward 30 seconds, up/down for volume, Page Up/Down for chapters, Esc or M for the disc menu, F for full screen.
