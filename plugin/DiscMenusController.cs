@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.DiscMenus;
 
@@ -16,7 +17,7 @@ namespace Jellyfin.Plugin.DiscMenus;
 /// </summary>
 [ApiController]
 [Route("DiscMenus")]
-public class DiscMenusController(SessionManager sessions, ILibraryManager library, IUserManager users) : ControllerBase
+public class DiscMenusController(SessionManager sessions, ILibraryManager library, IUserManager users, IUserDataManager userData, ILogger<DiscMenusController> logger) : ControllerBase
 {
     [HttpGet]
     [AllowAnonymous]
@@ -85,7 +86,16 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         try
         {
             var session = await sessions.OpenAsync(item.Path, lang, UserId()).ConfigureAwait(false);
-            return Json(new JsonObject { ["session"] = session.Id, ["name"] = item.Name, ["state"] = session.State!.DeepClone() });
+            session.Film = await RunningTime.FilmAsync(item, logger, HttpContext.RequestAborted).ConfigureAwait(false);
+            var stopped = session.Film > 0 ? userData.GetUserData(user!, item)?.PlaybackPositionTicks ?? 0 : 0;
+            return Json(new JsonObject
+            {
+                ["session"] = session.Id,
+                ["name"] = item.Name,
+                ["film"] = session.Film,
+                ["resume"] = TimeSpan.FromTicks(stopped).TotalSeconds,
+                ["state"] = session.State!.DeepClone()
+            });
         }
         catch (DiscException e)
         {
@@ -100,6 +110,11 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
     [HttpPost("Sessions/{id}/Finish")]
     [Authorize]
     public Task<ActionResult> Finish(string id) => Send(id, "finish");
+
+    /// <summary>Goes straight to the film; the player then starts it at the saved place.</summary>
+    [HttpPost("Sessions/{id}/Film")]
+    [Authorize]
+    public Task<ActionResult> Film(string id) => Send(id, $"part {sessions.Get(id)?.Film ?? 0} 1");
 
     [HttpPost("Sessions/{id}/Menu")]
     [Authorize]

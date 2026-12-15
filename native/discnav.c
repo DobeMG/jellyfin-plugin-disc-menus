@@ -13,7 +13,7 @@
  * discnav dump <disc> <title> <pgcn> <pgn> <startMs>
  *     Writes one program chain to stdout as an MPEG program stream.
  * discnav length <disc>
- *     Prints the length of the longest title in seconds.
+ *     Prints the longest title's length in seconds and its number.
  *
  * The VM runs ahead of the viewer: it collects menu clips until the disc waits (a still),
  * repeats itself (a loop) or starts a title, then stops until the next command.
@@ -516,17 +516,17 @@ static int dump_mode(const char *disc, int title, int pgcn, int pgn, int ms) {
   return rc;
 }
 
-/* Prints the length of the longest title, which is the film, in seconds. */
+/* The longest title is the film: prints its length in seconds and its number. */
 static int length_mode(const char *disc) {
-  int32_t titles = 0; uint64_t best = 0;
+  int32_t titles = 0; uint64_t best = 0; int film = 0;
   if (dvdnav_open(&nav, disc) != DVDNAV_STATUS_OK) return 2;
   if (dvdnav_get_number_of_titles(nav, &titles) != DVDNAV_STATUS_OK) return 3;
   for (int t = 1; t <= titles; t++) {
     uint64_t *times = NULL, dur = 0;
-    if (dvdnav_describe_title_chapters(nav, t, &times, &dur) && dur > best) best = dur;
+    if (dvdnav_describe_title_chapters(nav, t, &times, &dur) && dur > best) { best = dur; film = t; }
     free(times);
   }
-  fprintf(out, "%.3f\n", best / 90000.0);
+  fprintf(out, "%.3f %d\n", best / 90000.0, film);
   fflush(out); dvdnav_close(nav);
   return best ? 0 : 4;
 }

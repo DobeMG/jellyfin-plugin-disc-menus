@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.5.0.0",
+        "changelog": "Jellyfin now remembers your place in a DVD film and marks it as watched. If you stopped partway, Play asks whether to resume or go to the disc menu. Trailers and extras don't count.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.5.0.0/disc-menus_0.5.0.0.zip",
+        "checksum": "fdd1c4897d7aed326f0ce291a73f4d42",
+        "timestamp": "2026-12-15T20:29:44Z"
+      },
+      {
         "version": "0.4.1.0",
         "changelog": "Movies stored as DVD images now show the film's real running time instead of a minute or so.",
         "targetAbi": "12.4.0.0",

@@ -18,7 +18,7 @@ namespace Jellyfin.Plugin.DiscMenus;
 public static class RunningTime
 {
     private static readonly TimeSpan _limit = TimeSpan.FromSeconds(60);
-    private static readonly ConcurrentDictionary<string, (DateTime Modified, long Ticks)> _known = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (DateTime Modified, long Ticks, int Title)> _known = new(StringComparer.Ordinal);
 
     /// <summary>Corrects the item in memory. Returns whether anything changed.</summary>
     public static async Task<bool> CorrectAsync(Video item, ILogger logger, CancellationToken cancellation)
@@ -35,9 +35,9 @@ public static class RunningTime
         long ticks;
         try
         {
-            ticks = await ReadAsync(item.Path, cancellation).ConfigureAwait(false);
+            (ticks, _) = await ReadAsync(item.Path, cancellation).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is DiscException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (IsReadError(e))
         {
             logger.LogWarning(e, "Couldn't read the running time of {Path}", item.Path);
             return false;
@@ -53,12 +53,33 @@ public static class RunningTime
         return true;
     }
 
-    private static async Task<long> ReadAsync(string path, CancellationToken cancellation)
+    /// <summary>
+    /// Finds the title that is the film. Returns 0 if it can't be read, or if Jellyfin has a very different
+    /// running time: it would then decide wrongly when the film counts as watched.
+    /// </summary>
+    public static async Task<int> FilmAsync(Video item, ILogger logger, CancellationToken cancellation)
+    {
+        try
+        {
+            var (ticks, title) = await ReadAsync(item.Path, cancellation).ConfigureAwait(false);
+            return Math.Abs((item.RunTimeTicks ?? 0) - ticks) <= ticks / 20 ? title : 0;
+        }
+        catch (Exception e) when (IsReadError(e))
+        {
+            logger.LogWarning(e, "Couldn't tell which title of {Path} is the film", item.Path);
+            return 0;
+        }
+    }
+
+    private static bool IsReadError(Exception e)
+        => e is DiscException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception;
+
+    private static async Task<(long Ticks, int Title)> ReadAsync(string path, CancellationToken cancellation)
     {
         var modified = File.GetLastWriteTimeUtc(path);
         if (_known.TryGetValue(path, out var known) && known.Modified == modified)
         {
-            return known.Ticks;
+            return (known.Ticks, known.Title);
         }
 
         using var process = DiscSession.Start(SessionManager.HelperPath(), ["length", path], stdin: false);
@@ -69,14 +90,18 @@ public static class RunningTime
         try
         {
             var text = await process.StandardOutput.ReadToEndAsync(timeout.Token).ConfigureAwait(false);
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || !double.IsFinite(seconds))
+            var parts = text.Trim().Split(' ');
+            if (parts.Length != 2
+                || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                || !double.IsFinite(seconds)
+                || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var title))
             {
                 throw new DiscException("The disc's list of titles couldn't be read.");
             }
 
             var ticks = TimeSpan.FromSeconds(seconds).Ticks;
-            _known[path] = (modified, ticks);
-            return ticks;
+            _known[path] = (modified, ticks, title);
+            return (ticks, title);
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {

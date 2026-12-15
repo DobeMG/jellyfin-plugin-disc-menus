@@ -26,10 +26,11 @@ The plugin also corrects the running time of DVD images, which Jellyfin often sh
 - **Menus:** arrow keys and Enter, or the mouse.
 - **Film:** the buttons match Jellyfin's player: chapters, skip, favorite, subtitles, audio, volume, speed, picture in picture and full screen. Keys: Space to pause, left/right to skip back 10 or forward 30 seconds, up/down for volume, Page Up/Down for chapters, Esc or M for the disc menu, F for full screen.
 - **Subtitles:** the disc's own, chosen in its menu or in the player. They aren't shown in picture in picture.
+- **Resume:** if you stopped partway, Play asks whether to resume or go to the disc menu. Jellyfin keeps your place and watched status by its own rules. Only the film counts, meaning the longest title on the disc.
 - **Leave the disc:** Esc in a menu, or the arrow at the top left.
 
 ## Not supported yet
-Blu-ray, encrypted discs, closed captions (line 21), resume and watched status, buttons that appear inside films, camera angles, and iPhone/iPad browsers.
+Blu-ray, encrypted discs, closed captions (line 21), buttons that appear inside films, camera angles, and iPhone/iPad browsers.
 
 ## How it works
 - `native/discnav.c` runs the disc's navigation with libdvdnav. It reports menu clips, buttons and highlight graphics as JSON, and reads out titles.

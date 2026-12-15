@@ -12,6 +12,7 @@
   const tell = what => window.parent.postMessage({ discMenus: what }, location.origin);
   const overlays = new Map(), looped = new Set();
   let problem = false, itemId = null, speed = 1;
+  let film = 0, watching = false, reported = 0;   // the film's title number, and whether Jellyfin is following it
   // The running title's subtitles. 'hidden' still shows the ones a disc forces, like translated signs.
   let subs = { stream: -1, hidden: true, key: '', after: 0, items: [], shown: '' }, remembered = null, polling = false;
 
@@ -45,6 +46,7 @@
 
   // ---- disc states --------------------------------------------------------
   function enter(next) {
+    stopWatching();
     epoch++; clearTimeout(holdTimer); clearTimeout(toastTimer); $('toast').hidden = true;
     state = next; menu = null; overlays.clear(); looped.clear(); problem = false; ctx.clearRect(0, 0, 720, 576);
     selected = state.selected || 1;
@@ -99,7 +101,24 @@
     subs = { ...subs, key: String(epoch), after: 0, items: [], shown: '' };
     video.src = `DiscMenus/Sessions/${session}/Title.mp4?start=${offset.toFixed(2)}&audio=${audioId}&key=${epoch}`;
     start(); video.playbackRate = speed;
+    if (fresh && title.title === film) { watching = true; report(''); } else report('/Progress');
   }
+
+  // ---- place and watched status ---------------------------------------------
+  // Jellyfin keeps these itself, by its own rules, from the same reports its own player sends.
+  // Only the film counts: trailers and extras are never reported.
+  function report(event) {
+    if (!watching) return;
+    reported = Date.now();
+    fetch('Sessions/Playing' + event, {
+      method: 'POST', keepalive: true, headers: { Authorization: `MediaBrowser Token="${token}"`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ItemId: itemId, PositionTicks: Math.round(Math.min(position(), title.duration) * 1e7), IsPaused: video.paused, IsMuted: video.muted, CanSeek: true, PlayMethod: 'Transcode', PlaybackRate: speed })
+    }).catch(() => {});
+  }
+  function stopWatching() { report('/Stopped'); watching = false; }
+  setInterval(() => { if (Date.now() - reported > 9000) report('/Progress'); }, 1000);
+  video.addEventListener('pause', () => { if (!video.ended) report('/Progress'); });
+  video.addEventListener('playing', () => report('/Progress'));
 
   function start() {
     const p = video.play();
@@ -401,6 +420,25 @@
     else video.requestPictureInPicture().catch(() => toast("Picture in picture isn't available right now."));
   }
 
+  function askResume(reply) {
+    $('resume-name').textContent = reply.name; $('resume-at').textContent = `You stopped at ${clock(reply.resume)}`;
+    $('resume-film').textContent = `Resume from ${clock(reply.resume)}`;
+    $('resume').hidden = false; $('player').classList.add('asking'); $('resume-film').focus();
+    const id = session, answer = go => () => { endAsking(); $('player').focus(); if (session === id) go(); };
+    $('resume-menu').onclick = answer(() => enter(reply.state));
+    $('resume-film').onclick = answer(async () => {
+      $('spinner').hidden = false;
+      try {
+        const next = (await api('POST', `Sessions/${id}/Film`)).state;
+        if (session !== id) return;
+        // Some discs send the viewer somewhere else first; then just follow the disc.
+        if (next.end === 'title' && next.next.title === film) { next.segments = []; next.next.start = reply.resume; }
+        enter(next);
+      } catch (e) { if (session === id) { enter(reply.state); toast(`${e.message} Here's the disc menu instead.`); } } finally { $('spinner').hidden = true; }
+    });
+  }
+  function endAsking() { $('resume').hidden = true; $('player').classList.remove('asking'); }
+
   function wake() {
     $('player').classList.add('active'); clearTimeout(barTimer);
     barTimer = setTimeout(() => $('player').classList.remove('active'), 3000);
@@ -418,6 +456,11 @@
   document.addEventListener('keydown', e => {
     if (!session || e.ctrlKey || e.altKey || e.metaKey) return;
     wake();
+    if (!$('resume').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); $(document.activeElement === $('resume-film') ? 'resume-menu' : 'resume-film').focus(); }
+      return;
+    }
     if (!$('choices').hidden) {
       const all = [...$('choices').children], i = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (e.key === 'Escape') { e.preventDefault(); closeChoices(true); }
@@ -464,12 +507,14 @@
       const reply = await api('POST', `Sessions?itemId=${encodeURIComponent(id)}&language=${navigator.language.slice(0, 2).toLowerCase()}`);
       session = reply.session; document.title = $('name').textContent = reply.name; itemId = id; showFavorite(false); favorite(false);
       $('notice').hidden = true; $('library').hidden = true; $('player').hidden = false; $('player').focus(); wake();
-      enter(reply.state);
+      film = reply.film;
+      if (reply.resume > 0 && !params.has('fresh')) askResume(reply); else enter(reply.state);
     } catch (e) { toast(e.message); $('normal').hidden = false; } finally { busy = false; }
   }
 
   function close() {
     const id = session;
+    stopWatching(); endAsking();
     epoch++; clearTimeout(holdTimer);
     closeChoices(); mode = 'idle'; session = null; title = null; menu = null;
     if (document.pictureInPictureElement) document.exitPictureInPicture();
@@ -481,6 +526,7 @@
   }
 
   addEventListener('pagehide', () => {
+    stopWatching();
     if (session) fetch(`DiscMenus/Sessions/${session}`, { method: 'DELETE', keepalive: true, headers: { Authorization: `MediaBrowser Token="${token}"` } });
   });
 

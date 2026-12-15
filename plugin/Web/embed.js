@@ -50,7 +50,8 @@
     frame.style.cssText = 'width:100%;height:100%;border:0;display:block';
     frame.title = 'Disc menu';
     frame.allow = 'autoplay; fullscreen; picture-in-picture';
-    frame.src = `${player}?embed=1&itemId=${encodeURIComponent(id)}`;
+    // Jellyfin's own "start over" button skips the question about resuming.
+    frame.src = `${player}?embed=1&itemId=${encodeURIComponent(id)}${button?.classList.contains('btnReplay') ? '&fresh=1' : ''}`;
     frame.addEventListener('load', () => frame.contentWindow?.focus());
     box.append(frame);
     overlay = { box, frame, back: button, scroll: document.documentElement.style.overflow };

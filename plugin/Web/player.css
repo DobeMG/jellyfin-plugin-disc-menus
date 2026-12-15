@@ -51,6 +51,11 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 #choices [aria-checked=true]::before{content:"\2713";position:absolute;left:.9em}
 .in-title.active #overlay,.in-title.choosing #overlay{transform:translateY(-10%)}
 #overlay{transition:transform .2s}
+#resume{position:absolute;width:min(340px,90vw);padding:20px;background:#1c1c1c;border-radius:10px;display:flex;flex-direction:column;gap:10px}
+#resume strong{font-size:1.1rem;font-weight:500}#resume span{color:#aaa;margin:-8px 0 6px}
+#resume button{border:0;padding:.75em 1em;text-align:left}
+#resume-film{background:#00698c}#resume-film:hover{background:#007ba4}
+.asking #bar{display:none}
 @media(max-width:700px){#ends,#row #volume{display:none}#row{flex-wrap:wrap}.icon{padding:6px}}
 #start{position:absolute;font-size:1.3rem;padding:.8em 1.6em}
 #loading{position:absolute;margin:0;color:#bbb}

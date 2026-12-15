@@ -46,6 +46,9 @@ public sealed class DiscSession : IDisposable
 
     public JsonNode? State { get; private set; }
 
+    /// <summary>Gets or sets the number of the title that is the film, or 0 if unknown.</summary>
+    public int Film { get; set; }
+
     /// <summary>Gets or sets the subtitles of the newest title stream.</summary>
     public SubtitleFeed? Subtitles { get; set; }
 
