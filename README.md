@@ -12,13 +12,18 @@ Needs Jellyfin 12.4 or newer on Windows x64, Linux x64, or Linux ARM64 (such as 
        https://raw.githubusercontent.com/DobeMG/jellyfin-plugin-disc-menus/main/manifest.json
 
 2. Install **Disc Menus** from the catalog, then restart Jellyfin.
-3. Open `http://<server>:8096/DiscMenus` in a browser that is signed in to Jellyfin.
+3. Reload Jellyfin in your browser (Ctrl+F5), open a DVD movie and press **Play**. Its disc menu opens on top of the page.
+
+This works in web browsers and should work in apps built on Jellyfin's web interface. Native TV apps (Android TV, Roku, Apple TV) and iPhone/iPad keep their usual Play button. Blu-ray images and other movies also play as usual. All DVD images are listed at `http://<server>:8096/DiscMenus`.
+
+The plugin adds its script to Jellyfin's web page as it is sent. It doesn't change Jellyfin's files, and removing the plugin removes it.
 
 Jellyfin's scheduled plugin update installs new versions. Restart Jellyfin to start using them.
 
 ## Controls
 - **Menus:** arrow keys and Enter, or the mouse.
 - **Film:** Space to pause, left/right to skip 10 seconds, Page Up/Down for chapters, Esc or M for the disc menu, F for full screen.
+- **Leave the disc:** Esc in a menu, or Close.
 
 ## Not supported yet
 Blu-ray, encrypted discs, subtitles during films, buttons that appear inside films, camera angles, and iPhone/iPad browsers.

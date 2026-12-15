@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.3.0.0",
+        "changelog": "Jellyfin's own Play button now opens the disc menu for DVD images, on top of the page instead of in a separate tab. Blu-ray images are no longer listed as DVDs. If a disc can't be opened, you can play it without menus.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.3.0.0/disc-menus_0.3.0.0.zip",
+        "checksum": "dd004f09b0ef7f529dafa81933b45720",
+        "timestamp": "2026-12-15T19:14:25Z"
+      },
+      {
         "version": "0.2.1.0",
         "changelog": "Menus now appear while they are still being converted, instead of showing a black screen until the whole clip is ready. Much less work for small servers like the Raspberry Pi. Shows when video is loading, why a menu can't be shown, and when a disc is copy-protected.",
         "targetAbi": "12.4.0.0",

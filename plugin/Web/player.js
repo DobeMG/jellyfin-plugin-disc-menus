@@ -7,12 +7,15 @@
   let segment = 0, menu = null, selected = 1, pressed = false;
   let title = null, offset = 0, audioId = 0x80;
   let busy = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
+  const params = new URLSearchParams(location.search);
+  const embedded = params.has('embed') && window.parent !== window;   // shown on top of Jellyfin by embed.js
+  const tell = what => window.parent.postMessage({ discMenus: what }, location.origin);
   const overlays = new Map(), looped = new Set();
   let problem = false;
 
   // ---- server -------------------------------------------------------------
   async function api(method, path) {
-    const r = await fetch('DiscMenus/' + path, { method, headers: { Authorization: `MediaBrowser Token="${token}"` } });
+    const r = await fetch('DiscMenus/' + path, { method, keepalive: method === 'DELETE', headers: { Authorization: `MediaBrowser Token="${token}"` } });
     if (r.status === 401) throw new Error('Sign in to Jellyfin in this browser first, then reload this page.');
     if (r.status === 404 && session) throw new Error('This disc was closed after being idle. Open it again.');
     const body = r.status === 204 ? null : await r.json().catch(() => null);
@@ -249,7 +252,7 @@
     if (!session || e.ctrlKey || e.altKey || e.metaKey) return;
     wake();
     if ($('bar').contains(document.activeElement) && !['Escape', 'm', 'M'].includes(e.key)) return;
-    const menuKeys = { ArrowUp: () => move('up'), ArrowDown: () => move('down'), ArrowLeft: () => move('left'), ArrowRight: () => move('right'), Enter: press, ' ': press };
+    const menuKeys = { ArrowUp: () => move('up'), ArrowDown: () => move('down'), ArrowLeft: () => move('left'), ArrowRight: () => move('right'), Enter: press, ' ': press, ...(embedded && { Escape: close }) };
     const titleKeys = { ' ': toggle, Enter: toggle, ArrowLeft: () => seek(position() - 10), ArrowRight: () => seek(position() + 10), PageUp: () => chapter(1), PageDown: () => chapter(-1), Escape: discMenu, Backspace: discMenu };
     const run = (mode === 'title' ? titleKeys : menuKeys)[e.key] || ({ m: discMenu, M: discMenu, f: full, F: full })[e.key];
     if (run) { e.preventDefault(); run(); }
@@ -271,7 +274,7 @@
       session = reply.session; document.title = reply.name;
       $('notice').hidden = true; $('library').hidden = true; $('player').hidden = false; $('player').focus(); wake();
       enter(reply.state);
-    } catch (e) { toast(e.message); } finally { busy = false; }
+    } catch (e) { toast(e.message); $('normal').hidden = false; } finally { busy = false; }
   }
 
   function close() {
@@ -282,16 +285,23 @@
     if (document.fullscreenElement) document.exitFullscreen();
     $('start').hidden = $('loading').hidden = $('toast').hidden = true; $('player').hidden = true; $('library').hidden = false; document.title = 'Disc Menus';
     if (id) api('DELETE', `Sessions/${id}`).catch(() => {});
+    if (embedded) tell('close');
   }
 
   addEventListener('pagehide', () => {
     if (session) fetch(`DiscMenus/Sessions/${session}`, { method: 'DELETE', keepalive: true, headers: { Authorization: `MediaBrowser Token="${token}"` } });
   });
 
+  document.body.classList.toggle('embed', embedded);
+  $('leave').addEventListener('click', () => tell('close'));
+  $('normal').addEventListener('click', () => tell('normal'));
+
   (async () => {
     try {
       token = await findToken();
       if (!token) throw new Error('Sign in to Jellyfin in this browser first, then reload this page.');
+      const wanted = params.get('itemId');
+      if (embedded) { open(wanted); return; }
       const discs = await api('GET', 'Discs');
       $('notice').hidden = discs.length > 0;
       if (!discs.length) $('notice').textContent = 'No DVD images found in your libraries. Add an .iso file or a VIDEO_TS folder and scan the library.';
@@ -304,9 +314,8 @@
         li.append(b);
         return li;
       }));
-      const wanted = new URLSearchParams(location.search).get('itemId');
       if (wanted) open(wanted);
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message); $('normal').hidden = false; }
   })();
   tick();
 })();

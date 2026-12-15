@@ -26,6 +26,10 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
     [AllowAnonymous]
     public ActionResult Script() => Resource("player.js", "text/javascript; charset=utf-8");
 
+    [HttpGet("embed.js")]
+    [AllowAnonymous]
+    public ActionResult Embed() => Resource("embed.js", "text/javascript; charset=utf-8");
+
     [HttpGet("player.css")]
     [AllowAnonymous]
     public ActionResult Style() => Resource("player.css", "text/css; charset=utf-8");
@@ -47,7 +51,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
             Recursive = true
         });
         var list = new JsonArray();
-        foreach (var item in items.OrderBy(i => i.SortName, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var item in items.Where(i => DiscType.IsDvd(i.Path)).OrderBy(i => i.SortName, StringComparer.CurrentCultureIgnoreCase))
         {
             list.Add(new JsonObject
             {
@@ -72,9 +76,9 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
             return NotFound();
         }
 
-        if (item.VideoType is not (VideoType.Iso or VideoType.Dvd))
+        if (item.VideoType is not (VideoType.Iso or VideoType.Dvd) || !DiscType.IsDvd(item.Path))
         {
-            return Failed("This item isn't a DVD image.");
+            return Failed("This isn't a DVD image. Blu-ray menus aren't supported yet.");
         }
 
         var lang = language is { Length: 2 } && language.All(char.IsAsciiLetterLower) ? language : "en";

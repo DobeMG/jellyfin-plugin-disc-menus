@@ -11,6 +11,10 @@ a{color:#4cc2ec}
 #discs{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px}
 #discs button{width:100%;padding:0;background:none;border:0;text-align:left}
 #discs .art{display:flex;align-items:center;justify-content:center;aspect-ratio:2/3;background:#222 center/cover;border-radius:6px;margin-bottom:8px;color:#999}
+#embedded{display:none}
+.embed{background:#000}
+.embed #library{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.embed header,.embed #discs{display:none}.embed #embedded{display:block}
 #player{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;outline:none}
 #screen{position:relative;aspect-ratio:var(--ratio,1.7778);width:min(100vw,calc(100vh*var(--ratio,1.7778)))}
 #video,#overlay{position:absolute;inset:0;width:100%;height:100%}
