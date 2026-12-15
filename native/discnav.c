@@ -51,6 +51,7 @@ static uint8_t block[BLOCK];
 static int pushed, ev, evlen;
 static uint32_t clut[16];
 static int spu_wide = -1, cur_vts;
+static int scrambled;             /* encrypted packs seen in this state */
 
 static seg_t segs[MAX_SEGS]; static int nsegs;
 static menu_t menus[MAX_MENUS]; static int nmenus;
@@ -236,8 +237,8 @@ static void print_state(const char *end, int loop_seg, double loop_at) {
   uint32_t w = 720, h = 480;
   dvdnav_get_video_resolution(nav, &w, &h);
   int cur = 0; dvdnav_get_current_highlight(nav, &cur);
-  fprintf(out, "{\"type\":\"state\",\"end\":\"%s\",\"loopSegment\":%d,\"loopAt\":%.3f,\"selected\":%d,\"width\":%u,\"height\":%u,\"wide\":%s,\"segments\":[",
-          end, loop_seg, loop_at, cur, w, h, dvdnav_get_video_aspect(nav) == 3 ? "true" : "false");
+  fprintf(out, "{\"type\":\"state\",\"end\":\"%s\",\"loopSegment\":%d,\"loopAt\":%.3f,\"selected\":%d,\"width\":%u,\"height\":%u,\"wide\":%s,\"encrypted\":%s,\"segments\":[",
+          end, loop_seg, loop_at, cur, w, h, dvdnav_get_video_aspect(nav) == 3 ? "true" : "false", scrambled ? "true" : "false");
   for (int s = 0; s < nsegs; s++) {
     fprintf(out, "%s{\"id\":%d,\"duration\":%.3f,\"hold\":%.1f,\"menus\":[", s ? "," : "", segs[s].id, secs(segs[s].start, segs[s].end), segs[s].hold);
     int first = 1;
@@ -279,7 +280,7 @@ static void print_state(const char *end, int loop_seg, double loop_at) {
 
 static void gather(void) {
   FILE *f = NULL; size_t bytes = 0; int split = 1; uint32_t expect = 0;
-  nsegs = nmenus = nspus = nseen = 0;
+  nsegs = nmenus = nspus = nseen = scrambled = 0;
   memset(sp, 0, sizeof sp);
   for (;;) {
     if (!fetch()) { if (f) fclose(f); fail(dvdnav_err_to_string(nav)); return; }
@@ -324,6 +325,7 @@ static void gather(void) {
       }
       case DVDNAV_BLOCK_OK:
         if (f) { fwrite(block, 1, BLOCK, f); scan_spu(block); bytes += BLOCK; }
+        if (block[17] != 0xbb && block[17] != 0xbf && (block[20] & 0x30)) scrambled++;
         if (bytes > MAX_STATE_BYTES) { fclose(f); fail("The menu clip is too long"); return; }
         break;
       case DVDNAV_SPU_CLUT_CHANGE: memcpy(clut, block, sizeof clut); break;

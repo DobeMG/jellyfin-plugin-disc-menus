@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Builds test/media/Harbor Test Disc.iso: a small DVD with animated menus, submenus, chapters and extras."""
-import os, subprocess, shutil
+import os, subprocess, shutil, sys
 from PIL import Image, ImageDraw, ImageFont
 os.environ["VIDEO_FORMAT"] = "NTSC"
+# python3 make_disc.py long  ->  "Long Menu Disc.iso" with a 60 s interlaced main menu, like many commercial discs
+LONG = "long" in sys.argv
 T = "/tmp/disc"; shutil.rmtree(T, True); os.makedirs(T); os.chdir(T)
 F = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 def run(*a, **k): subprocess.run(a, check=True, **k)
@@ -24,7 +26,7 @@ def menu(name, title, buttons, secs):
     for b in buttons: vis.append(f"drawtext=fontfile={F}:text='{b[1]}':fontsize=28:fontcolor=white:x={b[2]+14}:y={b[3]+10}")
     src = f"testsrc2=s=720x480:r=30000/1001:d={secs},eq=brightness=-0.35:saturation=0.5" if secs > 1.5 else f"color=0x203040:s=720x480:r=30000/1001:d={secs}"
     ff("-f", "lavfi", "-i", src, "-f", "lavfi", "-i", f"sine=f=330:beep_factor=3:r=48000:d={secs}",
-       "-vf", ",".join(vis), "-target", "ntsc-dvd", "-aspect", "16:9", "-b:v", "3000k", f"{name}.raw.mpg")
+       "-vf", ",".join(vis), "-target", "ntsc-dvd", "-aspect", "16:9", "-b:v", "3000k", *(["-flags", "+ildct+ilme", "-top", "1"] if LONG else []), f"{name}.raw.mpg")
     for state, col in (("hi", (255, 200, 0, 255)), ("sel", (255, 60, 60, 255))):
         im = Image.new("RGBA", (720, 480), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
         for b in buttons: d.rectangle((b[2], b[3], b[2] + 299, b[3] + 51), outline=col, width=4)
@@ -40,7 +42,7 @@ film("ex2.mpg", "TRAILER", 6, "0x502010", [660])
 menu("root", "THE LONG HARBOR", [
     ("play", "Play movie", 60, 130, "extras", "scenes", "play", "play"),
     ("scenes", "Scene selection", 60, 200, "play", "extras", "scenes", "scenes"),
-    ("extras", "Special features", 60, 270, "scenes", "play", "extras", "extras")], 6)
+    ("extras", "Special features", 60, 270, "scenes", "play", "extras", "extras")], 60 if LONG else 6)
 menu("scenes", "SCENES", [
     ("s1", "1 Arrival", 40, 130, "back", "s3", "s1", "s2"), ("s2", "2 The pier", 370, 130, "back", "s4", "s1", "s2"),
     ("s3", "3 Storm", 40, 210, "s1", "back", "s3", "s4"), ("s4", "4 Return", 370, 210, "s2", "back", "s3", "s4"),
@@ -61,4 +63,4 @@ open("disc.xml", "w").write("""<dvdauthor dest="dvd" jumppad="yes">
 </dvdauthor>""")
 run("dvdauthor", "-x", "disc.xml")
 os.makedirs("/work/test/media", exist_ok=True)
-run("genisoimage", "-quiet", "-dvd-video", "-V", "HARBOR", "-o", "/work/test/media/Harbor Test Disc.iso", "dvd")
+run("genisoimage", "-quiet", "-dvd-video", "-V", "HARBOR", "-o", f"/work/test/media/{'Long Menu' if LONG else 'Harbor Test'} Disc.iso", "dvd")

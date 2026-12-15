@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.2.1.0",
+        "changelog": "Menus now appear while they are still being converted, instead of showing a black screen until the whole clip is ready. Much less work for small servers like the Raspberry Pi. Shows when video is loading, why a menu can't be shown, and when a disc is copy-protected.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.2.1.0/disc-menus_0.2.1.0.zip",
+        "checksum": "e3da385e0f8091eff3502e83aae2613f",
+        "timestamp": "2026-12-15T18:48:39Z"
+      },
+      {
         "version": "0.2.0.0",
         "changelog": "First release: interactive DVD menus, scene selection, special features, audio choice and seeking.",
         "targetAbi": "12.4.0.0",

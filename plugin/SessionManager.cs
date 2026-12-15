@@ -19,7 +19,7 @@ public sealed class SessionManager : IDisposable
     private static readonly TimeSpan _idleLimit = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan _clipAge = TimeSpan.FromDays(7);
     private readonly ConcurrentDictionary<string, DiscSession> _sessions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _clipLocks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ClipJob> _clips = new(StringComparer.Ordinal);
     private readonly IMediaEncoder _encoder;
     private readonly ILogger<SessionManager> _logger;
     private readonly string _sessionRoot;
@@ -90,13 +90,16 @@ public sealed class SessionManager : IDisposable
         }
     }
 
-    /// <summary>Converts a menu clip to MP4. Clips are cached by content, so a revisited menu opens at once.</summary>
-    public async Task<string?> GetClipAsync(DiscSession session, int id, CancellationToken cancellation)
+    /// <summary>
+    /// Finds a menu clip as MP4: either a finished file, or a conversion that can be followed while it runs.
+    /// Clips are cached by content, so a revisited menu opens at once.
+    /// </summary>
+    public async Task<(string? Path, ClipJob? Job)> GetClipAsync(DiscSession session, int id, CancellationToken cancellation)
     {
         var source = Path.Combine(session.Folder, $"seg{id}.vob");
         if (!File.Exists(source))
         {
-            return null;
+            return (null, null);
         }
 
         var state = session.State!;
@@ -107,45 +110,34 @@ public sealed class SessionManager : IDisposable
             hash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellation).ConfigureAwait(false))[..32];
         }
 
-        var target = Path.Combine(_clipRoot, $"{hash}-{width}x{height}.mp4");
-        var gate = _clipLocks.GetOrAdd(target, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellation).ConfigureAwait(false);
-        try
+        var target = Path.Combine(_clipRoot, $"{hash}-{width}x{height}-2.mp4");
+        lock (_clips)
         {
+            if (_clips.TryGetValue(target, out var running))
+            {
+                return (null, running);
+            }
+
             if (File.Exists(target))
             {
                 File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
-                return target;
+                return (target, null);
             }
 
-            var partial = target + ".tmp";
-            string[] args =
-            [
-                "-nostdin", "-v", "error", "-y", "-f", "mpeg", "-i", source, "-map", "0:v:0", "-map", "0:a:0?",
-                .. Video(width, height), "-movflags", "+faststart", "-f", "mp4", partial
-            ];
-            using var ffmpeg = DiscSession.Start(_encoder.EncoderPath, args, stdin: false);
-            try
-            {
-                var errors = ffmpeg.StandardError.ReadToEndAsync(cancellation);
-                await ffmpeg.WaitForExitAsync(cancellation).ConfigureAwait(false);
-                if (ffmpeg.ExitCode != 0)
+            var job = new ClipJob(_encoder.EncoderPath, source, target, Video(width, height), _logger);
+            _clips[target] = job;
+            job.Start();
+            _ = job.Completion.ContinueWith(
+                done =>
                 {
-                    _logger.LogError("Couldn't convert a menu clip from {Path}: {Error}", session.DiscPath, await errors.ConfigureAwait(false));
-                    throw new DiscException("This menu's video couldn't be converted.");
-                }
-            }
-            finally
-            {
-                DiscSession.Kill(ffmpeg);
-            }
-
-            File.Move(partial, target, true);
-            return target;
-        }
-        finally
-        {
-            gate.Release();
+                    _ = done.Exception;
+                    lock (_clips)
+                    {
+                        _clips.Remove(target);
+                    }
+                },
+                TaskScheduler.Default);
+            return (null, job);
         }
     }
 
@@ -224,7 +216,7 @@ public sealed class SessionManager : IDisposable
 
     private static string[] Video(int width, int height) =>
     [
-        "-vf", $"bwdif=deint=interlaced,scale={width}:{height},setsar=1", "-c:v", "libx264", "-preset", _preset, "-crf", "19",
+        "-vf", $"bwdif=mode=send_frame:deint=interlaced,scale={width}:{height},setsar=1", "-c:v", "libx264", "-preset", _preset, "-crf", "19",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ac", "2"
     ];
 

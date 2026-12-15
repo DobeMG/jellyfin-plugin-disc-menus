@@ -127,8 +127,40 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
 
         try
         {
-            var path = await sessions.GetClipAsync(session, clip, HttpContext.RequestAborted).ConfigureAwait(false);
-            return path is null ? NotFound() : PhysicalFile(path, "video/mp4", true);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var (path, job) = await sessions.GetClipAsync(session, clip, HttpContext.RequestAborted).ConfigureAwait(false);
+                if (path is not null)
+                {
+                    return PhysicalFile(path, "video/mp4", true);
+                }
+
+                if (job is null)
+                {
+                    break;
+                }
+
+                var file = await job.OpenAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+                if (file is null)
+                {
+                    continue; // It finished while we waited, so use the finished file.
+                }
+
+                await using (file.ConfigureAwait(false))
+                {
+                    AllowSlowViewers();
+                    Response.ContentType = "video/mp4";
+                    Response.Headers.CacheControl = "no-store";
+                    await job.FollowAsync(file, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+                    return new EmptyResult();
+                }
+            }
+
+            return NotFound();
+        }
+        catch (OperationCanceledException)
+        {
+            return new EmptyResult();
         }
         catch (DiscException e)
         {
@@ -155,12 +187,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
             return NotFound();
         }
 
-        // A paused player stops reading; without this Kestrel would drop the connection as too slow.
-        if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } rate)
-        {
-            rate.MinDataRate = null;
-        }
-
+        AllowSlowViewers();
         Response.ContentType = "video/mp4";
         Response.Headers.CacheControl = "no-store";
         await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
@@ -183,6 +210,15 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         catch (DiscException e)
         {
             return Failed(e.Message);
+        }
+    }
+
+    /// <summary>A paused player stops reading; without this Kestrel would drop the connection as too slow.</summary>
+    private void AllowSlowViewers()
+    {
+        if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } rate)
+        {
+            rate.MinDataRate = null;
         }
     }
 

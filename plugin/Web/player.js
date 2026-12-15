@@ -7,7 +7,8 @@
   let segment = 0, menu = null, selected = 1, pressed = false;
   let title = null, offset = 0, audioId = 0x80;
   let busy = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
-  const overlays = new Map();
+  const overlays = new Map(), looped = new Set();
+  let problem = false;
 
   // ---- server -------------------------------------------------------------
   async function api(method, path) {
@@ -39,10 +40,11 @@
 
   // ---- disc states --------------------------------------------------------
   function enter(next) {
-    epoch++; clearTimeout(holdTimer);
-    state = next; menu = null; overlays.clear(); ctx.clearRect(0, 0, 720, 576);
+    epoch++; clearTimeout(holdTimer); clearTimeout(toastTimer); $('toast').hidden = true;
+    state = next; menu = null; overlays.clear(); looped.clear(); problem = false; ctx.clearRect(0, 0, 720, 576);
     selected = state.selected || 1;
     for (const s of state.segments) for (const m of s.menus) if (m.spu) loadOverlay(m.spu.id);
+    if (state.encrypted) notice("This disc is copy-protected, so its menu video can't be shown.");
     if (state.segments.length) playSegment(0, 0); else afterSegments();
   }
 
@@ -63,8 +65,11 @@
     const id = String(state.segments[i].id), same = video.dataset.clip === id;
     setMode('menu', state.wide); segment = i;
     if (canvas.height !== state.height) canvas.height = state.height;
-    if (!same) { video.dataset.clip = id; video.src = `DiscMenus/Sessions/${session}/Clips/${id}.mp4`; }
-    if (at > 0 || same) video.currentTime = at;
+    // The first showing may be a live conversion, which can't be rewound; from then on the finished clip is used.
+    const again = same && !looped.has(id);
+    if (again) looped.add(id);
+    if (!same || again) { problem = false; video.dataset.clip = id; video.src = `DiscMenus/Sessions/${session}/Clips/${id}.mp4${looped.has(id) ? '?loop' : ''}`; }
+    if (at > 0 || (same && !again)) video.currentTime = at;
     start();
   }
 
@@ -115,7 +120,18 @@
     const hold = state.segments[segment].hold;
     if (hold > 0) holdTimer = setTimeout(next, hold * 1000); else next();
   });
-  video.addEventListener('error', () => { if (session && video.getAttribute('src')) toast("This part of the disc couldn't be played."); });
+  video.addEventListener('error', async () => {
+    if (!session || !video.getAttribute('src')) return;
+    problem = true;
+    const at = epoch;
+    let reason = `This part of the disc couldn't be played (${video.error?.message || 'unknown error'}).`;
+    if (mode === 'menu') {
+      const r = await fetch(video.src).catch(() => null);
+      if (r && !r.ok) reason = (await r.json().catch(() => null))?.message || `The menu's video couldn't be loaded (error ${r.status}).`;
+      else r?.body?.cancel();
+    }
+    if (at === epoch && !state?.encrypted) notice(reason);
+  });
 
   // ---- menu buttons -------------------------------------------------------
   async function loadOverlay(id) {
@@ -130,6 +146,7 @@
   function tick() {
     requestAnimationFrame(tick);
     if (mode === 'title') {
+      $('loading').hidden = video.readyState >= 2 || !!video.error;
       const t = position();
       if (document.activeElement !== $('seek')) $('seek').value = t;
       $('time').textContent = `${clock(t)} / ${clock(title.duration)}`;
@@ -137,6 +154,10 @@
       return;
     }
     if (mode !== 'menu') return;
+    // Buttons without their picture are confusing, so wait for the first frame (unless it can't be shown).
+    const waiting = video.readyState < 2 && !problem && !video.ended;
+    $('loading').hidden = !waiting;
+    if (waiting && !menu) return;
     const now = video.ended ? Infinity : video.currentTime;
     const m = state.segments[segment].menus.findLast(x => x.at <= now + 0.05) || null;
     if (m === menu) return;
@@ -215,6 +236,9 @@
     barTimer = setTimeout(() => $('player').classList.remove('active'), 3000);
   }
 
+  // Stays up until the next screen.
+  function notice(text) { clearTimeout(toastTimer); $('toast').textContent = text; $('toast').hidden = false; }
+
   function toast(text) {
     if (!session) { $('notice').textContent = text; $('notice').hidden = false; return; }
     $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer);
@@ -256,7 +280,7 @@
     mode = 'idle'; session = null; title = null; menu = null;
     video.pause(); video.removeAttribute('src'); delete video.dataset.clip; video.load();
     if (document.fullscreenElement) document.exitFullscreen();
-    $('start').hidden = true; $('player').hidden = true; $('library').hidden = false; document.title = 'Disc Menus';
+    $('start').hidden = $('loading').hidden = $('toast').hidden = true; $('player').hidden = true; $('library').hidden = false; document.title = 'Disc Menus';
     if (id) api('DELETE', `Sessions/${id}`).catch(() => {});
   }
 

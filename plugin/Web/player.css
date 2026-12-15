@@ -22,6 +22,7 @@ a{color:#4cc2ec}
 #seek{flex:1;min-width:80px}
 #time{font-variant-numeric:tabular-nums;white-space:nowrap}
 #start{position:absolute;font-size:1.3rem;padding:.8em 1.6em}
-#toast{position:absolute;top:20px;background:#333;border-radius:6px;padding:.6em 1em;margin:0}
+#loading{position:absolute;margin:0;color:#bbb}
+#toast{position:absolute;top:20px;max-width:90vw;background:#333;border-radius:6px;padding:.6em 1em;margin:0}
 #spinner{position:absolute;width:44px;height:44px;border:4px solid #555;border-top-color:#eee;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(1turn)}}
