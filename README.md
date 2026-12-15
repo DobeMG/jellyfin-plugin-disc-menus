@@ -1,0 +1,35 @@
+# Disc Menus for Jellyfin
+
+Plays DVD images (`.iso` files and `VIDEO_TS` folders) with their original menus, scene selection and special features, in the browser.
+
+This is an early version. It has been tested with a home-made test DVD, not yet with a wide range of commercial discs.
+
+## Install
+Needs Jellyfin 12.4 or newer on Windows x64, Linux x64, or Linux ARM64 (such as 64-bit Raspberry Pi OS 12).
+
+1. In Jellyfin, open **Dashboard → Plugins → Repositories** and add:
+
+       https://raw.githubusercontent.com/DobeMG/jellyfin-plugin-disc-menus/main/manifest.json
+
+2. Install **Disc Menus** from the catalog, then restart Jellyfin.
+3. Open `http://<server>:8096/DiscMenus` in a browser that is signed in to Jellyfin.
+
+Jellyfin's scheduled plugin update installs new versions. Restart Jellyfin to start using them.
+
+## Controls
+- **Menus:** arrow keys and Enter, or the mouse.
+- **Film:** Space to pause, left/right to skip 10 seconds, Page Up/Down for chapters, Esc or M for the disc menu, F for full screen.
+
+## Not supported yet
+Blu-ray, encrypted discs, subtitles during films, buttons that appear inside films, camera angles, and iPhone/iPad browsers.
+
+## How it works
+- `native/discnav.c` runs the disc's navigation with libdvdnav. It reports menu clips, buttons and highlight graphics as JSON, and reads out titles.
+- `plugin/` is the Jellyfin plugin. It runs one `discnav` per viewer, converts video with Jellyfin's ffmpeg and serves the API.
+- `plugin/Web/` is the browser player. It only uses the API, so a TV app could do the same.
+
+## Build a release
+With Docker running: `tools/release.sh 0.2.0.0 "What changed"`. This builds, tests and packages into `dist/release`, and updates `manifest.json`. It doesn't publish anything.
+
+## Licence
+GPL-3.0. See `LICENSE`, and `NOTICE.md` for the libraries included.

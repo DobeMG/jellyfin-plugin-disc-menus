@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Disc Menus</title>
+<link rel="stylesheet" href="DiscMenus/player.css">
+</head>
+<body>
+<main id="library">
+  <header><h1>Discs</h1><a href="web/">Back to Jellyfin</a></header>
+  <p id="notice" role="status">Loading your discs…</p>
+  <ul id="discs"></ul>
+</main>
+<div id="player" hidden tabindex="-1">
+  <div id="screen"><video id="video" playsinline></video><canvas id="overlay" width="720" height="480"></canvas></div>
+  <button id="start" hidden>Start disc</button>
+  <p id="toast" role="status" hidden></p>
+  <div id="spinner" hidden aria-label="Loading"></div>
+  <div id="bar">
+    <button id="play" class="title-only">Pause</button>
+    <button id="prev" class="title-only" aria-label="Previous chapter">&#124;&lt;</button>
+    <button id="next" class="title-only" aria-label="Next chapter">&gt;&#124;</button>
+    <input id="seek" class="title-only" type="range" min="0" step="1" aria-label="Position" list="marks"><datalist id="marks"></datalist>
+    <span id="time" class="title-only"></span>
+    <select id="audio" class="title-only" aria-label="Audio"></select>
+    <span class="grow"></span>
+    <button id="menu">Disc menu</button>
+    <button id="full">Full screen</button>
+    <button id="close">Close</button>
+  </div>
+</div>
+<script src="DiscMenus/player.js"></script>
+</body>
+</html>

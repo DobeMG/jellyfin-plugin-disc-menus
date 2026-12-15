@@ -1,0 +1,8 @@
+native/deps/
+native/src/
+native/bin/
+plugin/bin/
+plugin/obj/
+dist/
+test/media/
+test/test-user.json

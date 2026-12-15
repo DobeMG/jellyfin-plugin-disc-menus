@@ -1,0 +1,20 @@
+[
+  {
+    "guid": "7c1f6a52-3e0b-4f0e-9d0a-5b8a1d2c4e61",
+    "name": "Disc Menus",
+    "category": "General",
+    "owner": "DobeMG",
+    "overview": "Interactive DVD menus in the browser",
+    "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
+    "versions": [
+      {
+        "version": "0.2.0.0",
+        "changelog": "First release: interactive DVD menus, scene selection, special features, audio choice and seeking.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.2.0.0/disc-menus_0.2.0.0.zip",
+        "checksum": "8a886ec90e22bafc8fdb962e4e3f3745",
+        "timestamp": "2026-12-15T18:31:24Z"
+      }
+    ]
+  }
+]

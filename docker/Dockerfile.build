@@ -1,0 +1,8 @@
+# Debian 12 keeps the glibc requirement low, so the Linux helper runs on most servers.
+FROM debian:12
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential pkg-config meson ninja-build git ca-certificates curl xz-utils bzip2 \
+    libdvdnav-dev libdvdread-dev dvdauthor genisoimage ffmpeg fonts-dejavu-core \
+    mingw-w64 gcc-aarch64-linux-gnu libc6-dev-arm64-cross python3 python3-pil jq \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /work

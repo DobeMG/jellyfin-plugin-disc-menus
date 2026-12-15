@@ -1,0 +1,27 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#101010;color:#eee;font:16px/1.5 system-ui,sans-serif}
+button,select{font:inherit;color:#eee;background:#2a2a2a;border:1px solid #444;border-radius:4px;padding:.4em .8em;cursor:pointer}
+button:hover{background:#383838}
+:focus-visible{outline:2px solid #00a4dc;outline-offset:2px}
+#library{max-width:1100px;margin:0 auto;padding:24px}
+header{display:flex;justify-content:space-between;align-items:baseline}
+h1{font-size:1.6rem;font-weight:500}
+a{color:#4cc2ec}
+#discs{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px}
+#discs button{width:100%;padding:0;background:none;border:0;text-align:left}
+#discs .art{display:flex;align-items:center;justify-content:center;aspect-ratio:2/3;background:#222 center/cover;border-radius:6px;margin-bottom:8px;color:#999}
+#player{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;outline:none}
+#screen{position:relative;aspect-ratio:var(--ratio,1.7778);width:min(100vw,calc(100vh*var(--ratio,1.7778)))}
+#video,#overlay{position:absolute;inset:0;width:100%;height:100%}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;background:rgba(0,0,0,.75);opacity:0;pointer-events:none;transition:opacity .2s}
+#player.active #bar,#bar:focus-within{opacity:1;pointer-events:auto}
+#player:not(.active){cursor:none}
+#player:not(.in-title) .title-only{display:none}
+.grow{flex:1}.in-title .grow{display:none}
+#seek{flex:1;min-width:80px}
+#time{font-variant-numeric:tabular-nums;white-space:nowrap}
+#start{position:absolute;font-size:1.3rem;padding:.8em 1.6em}
+#toast{position:absolute;top:20px;background:#333;border-radius:6px;padding:.6em 1em;margin:0}
+#spinner{position:absolute;width:44px;height:44px;border:4px solid #555;border-top-color:#eee;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}

@@ -1,0 +1,205 @@
+using System.Text.Json.Nodes;
+using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
+
+namespace Jellyfin.Plugin.DiscMenus;
+
+/// <summary>
+/// The disc menu API. It only describes clips, buttons and titles, so any client can draw it.
+/// Media URLs carry an unguessable session ID because video elements can't send an auth header.
+/// </summary>
+[ApiController]
+[Route("DiscMenus")]
+public class DiscMenusController(SessionManager sessions, ILibraryManager library, IUserManager users) : ControllerBase
+{
+    [HttpGet]
+    [AllowAnonymous]
+    public ActionResult Page() => Resource("player.html", "text/html; charset=utf-8");
+
+    [HttpGet("player.js")]
+    [AllowAnonymous]
+    public ActionResult Script() => Resource("player.js", "text/javascript; charset=utf-8");
+
+    [HttpGet("player.css")]
+    [AllowAnonymous]
+    public ActionResult Style() => Resource("player.css", "text/css; charset=utf-8");
+
+    [HttpGet("Discs")]
+    [Authorize]
+    public ActionResult Discs()
+    {
+        var user = users.GetUserById(UserId());
+        if (user is null)
+        {
+            return Forbid();
+        }
+
+        var items = library.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Video, BaseItemKind.Episode, BaseItemKind.MusicVideo],
+            VideoTypes = [VideoType.Iso, VideoType.Dvd],
+            Recursive = true
+        });
+        var list = new JsonArray();
+        foreach (var item in items.OrderBy(i => i.SortName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            list.Add(new JsonObject
+            {
+                ["id"] = item.Id.ToString("N"),
+                ["name"] = item.Name,
+                ["year"] = item.ProductionYear,
+                ["image"] = item.HasImage(ImageType.Primary)
+            });
+        }
+
+        return Json(list);
+    }
+
+    [HttpPost("Sessions")]
+    [Authorize]
+    public async Task<ActionResult> Open([FromQuery] Guid itemId, [FromQuery] string? language)
+    {
+        var user = users.GetUserById(UserId());
+        var item = user is null ? null : library.GetItemById<Video>(itemId, user);
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        if (item.VideoType is not (VideoType.Iso or VideoType.Dvd))
+        {
+            return Failed("This item isn't a DVD image.");
+        }
+
+        var lang = language is { Length: 2 } && language.All(char.IsAsciiLetterLower) ? language : "en";
+        try
+        {
+            var session = await sessions.OpenAsync(item.Path, lang, UserId()).ConfigureAwait(false);
+            return Json(new JsonObject { ["session"] = session.Id, ["name"] = item.Name, ["state"] = session.State!.DeepClone() });
+        }
+        catch (DiscException e)
+        {
+            return Failed(e.Message);
+        }
+    }
+
+    [HttpPost("Sessions/{id}/Activate")]
+    [Authorize]
+    public Task<ActionResult> Activate(string id, [FromQuery] int menu, [FromQuery] int button) => Send(id, $"activate {menu} {button}");
+
+    [HttpPost("Sessions/{id}/Finish")]
+    [Authorize]
+    public Task<ActionResult> Finish(string id) => Send(id, "finish");
+
+    [HttpPost("Sessions/{id}/Menu")]
+    [Authorize]
+    public Task<ActionResult> Menu(string id, [FromQuery] double at = 0)
+        => Send(id, $"menu root {(int)(Math.Clamp(double.IsFinite(at) ? at : 0, 0, 100000) * 1000)}");
+
+    [HttpDelete("Sessions/{id}")]
+    [Authorize]
+    public ActionResult Close(string id)
+    {
+        if (sessions.Get(id)?.UserId != UserId())
+        {
+            return NotFound();
+        }
+
+        sessions.Close(id);
+        return NoContent();
+    }
+
+    [HttpGet("Sessions/{id}/Clips/{clip:int}.mp4")]
+    [AllowAnonymous]
+    public async Task<ActionResult> Clip(string id, int clip)
+    {
+        var session = sessions.Get(id);
+        if (session is null)
+        {
+            return NotFound();
+        }
+
+        try
+        {
+            var path = await sessions.GetClipAsync(session, clip, HttpContext.RequestAborted).ConfigureAwait(false);
+            return path is null ? NotFound() : PhysicalFile(path, "video/mp4", true);
+        }
+        catch (DiscException e)
+        {
+            return Failed(e.Message);
+        }
+    }
+
+    [HttpGet("Sessions/{id}/Overlays/{overlay:int}")]
+    [AllowAnonymous]
+    public ActionResult Overlay(string id, int overlay)
+    {
+        var session = sessions.Get(id);
+        var path = session is null ? null : Path.Combine(session.Folder, $"spu{overlay}.bin");
+        return path is not null && System.IO.File.Exists(path) ? PhysicalFile(path, "application/octet-stream") : NotFound();
+    }
+
+    [HttpGet("Sessions/{id}/Title.mp4")]
+    [AllowAnonymous]
+    public async Task<ActionResult> Title(string id, [FromQuery] double start = 0, [FromQuery] int audio = 0x80)
+    {
+        var session = sessions.Get(id);
+        if (session?.State?["next"] is not JsonObject title)
+        {
+            return NotFound();
+        }
+
+        // A paused player stops reading; without this Kestrel would drop the connection as too slow.
+        if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } rate)
+        {
+            rate.MinDataRate = null;
+        }
+
+        Response.ContentType = "video/mp4";
+        Response.Headers.CacheControl = "no-store";
+        await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    private async Task<ActionResult> Send(string id, string command)
+    {
+        var session = sessions.Get(id);
+        if (session is null || session.UserId != UserId())
+        {
+            return NotFound();
+        }
+
+        try
+        {
+            var state = await session.SendAsync(command).ConfigureAwait(false);
+            return Json(new JsonObject { ["state"] = state.DeepClone() });
+        }
+        catch (DiscException e)
+        {
+            return Failed(e.Message);
+        }
+    }
+
+    private Guid UserId() => Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var id) ? id : Guid.Empty;
+
+    private ContentResult Json(JsonNode node) => Content(node.ToJsonString(), "application/json; charset=utf-8");
+
+    private ContentResult Failed(string message)
+    {
+        var result = Json(new JsonObject { ["message"] = message });
+        result.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        return result;
+    }
+
+    private FileStreamResult Resource(string name, string type)
+    {
+        Response.Headers.CacheControl = "no-cache";
+        return File(GetType().Assembly.GetManifestResourceStream("Jellyfin.Plugin.DiscMenus.Web." + name)!, type);
+    }
+}
