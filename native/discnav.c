@@ -349,7 +349,15 @@ static void gather(void) {
   nsegs = nmenus = nspus = nseen = scrambled = 0;
   memset(sp, 0, sizeof sp);
   for (;;) {
-    if (!fetch()) { if (f) fclose(f); fail(dvdnav_err_to_string(nav)); return; }
+    if (!fetch()) {
+      if (f) fclose(f);
+      /* A menu-only disc has the film's video removed, but the disc still says which chapter was chosen. */
+      if (dvdnav_is_domain_vts(nav)) {
+        fprintf(stderr, "No video at the start of this title: %s\n", dvdnav_err_to_string(nav));
+        print_state("title", -1, 0);
+      } else fail(dvdnav_err_to_string(nav));
+      return;
+    }
     switch (ev) {
       case DVDNAV_NAV_PACKET: {
         if (dvdnav_is_domain_vts(nav)) { pushed = 1; if (f) fclose(f); print_state("title", -1, 0); return; }
@@ -411,6 +419,17 @@ static void gather(void) {
   }
 }
 
+/* Leaves a title whose video can't be read, one program at a time, until the disc picks what follows. */
+static int skip_title(int32_t pgcn, int vts) {
+  int32_t t, p, g;
+  for (int i = 0; i < 256; i++) {
+    if (dvdnav_next_pg_search(nav) != DVDNAV_STATUS_OK) return 0;
+    if (!dvdnav_is_domain_vts(nav) || cur_vts != vts) return 1;
+    if (dvdnav_current_title_program(nav, &t, &p, &g) != DVDNAV_STATUS_OK || p != pgcn) return 1;
+  }
+  return 0;
+}
+
 /* The viewer watched the title to its end: run the VM past it so the disc picks what follows. */
 static int finish_title(void) {
   int32_t t, pgcn, pgn, t2, pgcn2, pgn2; uint32_t pos = 0, len = 0, prev = 0; int vts = cur_vts;
@@ -419,7 +438,7 @@ static int finish_title(void) {
   if (dvdnav_get_position(nav, &pos, &len) == DVDNAV_STATUS_OK && len > 2000)
     dvdnav_sector_search(nav, (int64_t)len - 1000, SEEK_SET);
   for (int moved = 0;; ) {
-    if (!fetch()) return 0;
+    if (!fetch()) return skip_title(pgcn, vts);
     if (ev == DVDNAV_STOP) { pushed = 1; return 1; }
     if (ev == DVDNAV_WAIT) dvdnav_wait_skip(nav);
     if (ev == DVDNAV_STILL_FRAME) dvdnav_still_skip(nav);

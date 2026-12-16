@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.6.2.0",
+        "changelog": "Scene selection now works on menu-only DVD images whose film has been removed, instead of showing \"Expected NAV packet but none found\". Scenes also start at the exact chapter times of the separate film.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.6.2.0/disc-menus_0.6.2.0.zip",
+        "checksum": "ac24571044b424ee0e69d3168f3a3e13",
+        "timestamp": "2026-12-16T01:07:15Z"
+      },
+      {
         "version": "0.6.1.0",
         "changelog": "Fixes Jellyfin's player buttons not responding when a film from a separate file was started from a full screen disc menu. The film now also gets the keyboard right away, and the disc player explains when Jellyfin is still starting.",
         "targetAbi": "12.4.0.0",

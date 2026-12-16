@@ -109,7 +109,12 @@
 
   // ---- a film kept as its own file ------------------------------------------
   // The disc only supplies the menus then. Jellyfin's player shows the file, and this page waits behind it.
-  const fileStart = next => file.whole ? next.start : next.part > 1 ? file.chapters[next.part - 1] ?? 0 : 0;
+  // A disc's clock drifts a few seconds from the file's over a long film, so a chapter's start comes from the file.
+  function fileStart(next) {
+    const chapter = file.chapters[next.part - 1], first = next.chapters[next.part - 1];
+    if (!file.whole) return next.part > 1 ? chapter ?? 0 : 0;
+    return chapter !== undefined && Math.abs(next.start - first) < 1 && Math.abs(chapter - first) < 15 ? chapter : next.start;
+  }
 
   // Follows a language picked in the disc's menu. Otherwise Jellyfin's own preferences apply.
   function fileStreams(next) {
