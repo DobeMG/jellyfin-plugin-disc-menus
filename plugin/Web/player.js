@@ -7,6 +7,11 @@
   let segment = 0, menu = null, selected = 1, pressed = false;
   let title = null, offset = 0, audioId = 0x80;
   let busy = false, dragging = false, revealing = false, holdTimer = 0, barTimer = 0, toastTimer = 0, epoch = 0;
+  // Some apps, like Jellyfin Media Player, have a browser without H.264 and AAC. Those get WebM instead.
+  const format = video.canPlayType('video/mp4; codecs="avc1.64001F, mp4a.40.2"') ? 'mp4' : 'webm';
+  // Jellyfin Media Player's browser is from 2020, which is too old for Array.findLast and replaceChildren.
+  const lastIndex = (list, test) => { let i = list.length - 1; while (i >= 0 && !test(list[i])) i--; return i; };
+  const fillWith = (parent, children) => { parent.textContent = ''; parent.append(...children); };
   const params = new URLSearchParams(location.search);
   const embedded = params.has('embed') && window.parent !== window;   // shown on top of Jellyfin by embed.js
   const tell = (what, more) => window.parent.postMessage({ discMenus: what, ...more }, location.origin);
@@ -78,7 +83,7 @@
     // The first showing may be a live conversion, which can't be rewound; from then on the finished clip is used.
     const again = same && !looped.has(id);
     if (again) looped.add(id);
-    if (!same || again) { problem = false; video.dataset.clip = id; video.src = `DiscMenus/Sessions/${session}/Clips/${id}.mp4${looped.has(id) ? '?loop' : ''}`; }
+    if (!same || again) { problem = false; video.dataset.clip = id; video.src = `DiscMenus/Sessions/${session}/Clips/${id}.${format}${looped.has(id) ? '?loop' : ''}`; }
     if (at > 0 || (same && !again)) video.currentTime = at;
     start();
   }
@@ -98,11 +103,11 @@
       else if (kept && kept.subtitle === active) chooseSubtitles(kept.stream, kept.hidden);
       else chooseSubtitles(active === -1 ? title.subtitles[0].physical : active & 31, active < 0);
       $('seek').max = Math.floor(title.duration);
-      $('ticks').replaceChildren(...title.chapters.slice(1).map(c => { const t = document.createElement('i'); t.style.left = `${c / title.duration * 100}%`; return t; }));
+      fillWith($('ticks'), title.chapters.slice(1).map(c => { const t = document.createElement('i'); t.style.left = `${c / title.duration * 100}%`; return t; }));
     }
     video.dataset.clip = 'title';
     subs = { ...subs, key: String(epoch), after: 0, items: [], shown: '' };
-    video.src = `DiscMenus/Sessions/${session}/Title.mp4?start=${offset.toFixed(2)}&audio=${audioId}&key=${epoch}`;
+    video.src = `DiscMenus/Sessions/${session}/Title.${format}?start=${offset.toFixed(2)}&audio=${audioId}&key=${epoch}`;
     start(); video.playbackRate = speed;
     if (fresh && title.title === film) { watching = true; report(''); } else report('/Progress');
   }
@@ -171,7 +176,7 @@
   function seek(t) { epoch++; playTitle(Math.min(Math.max(0, t), Math.max(0, title.duration - 1))); }
   function chapter(step) {
     const now = position(), c = title.chapters;
-    const i = Math.max(0, c.findLastIndex(x => x <= now + 0.5));
+    const i = Math.max(0, lastIndex(c, x => x <= now + 0.5));
     if (step < 0 && now - c[i] > 3) step = 0;
     if (i + step < c.length) seek(c[Math.max(0, i + step)]);
   }
@@ -231,7 +236,7 @@
     $('loading').hidden = !waiting;
     if (waiting && !menu) return;
     const now = video.ended ? Infinity : video.currentTime;
-    const m = state.segments[segment].menus.findLast(x => x.at <= now + 0.05) || null;
+    const m = state.segments[segment].menus[lastIndex(state.segments[segment].menus, x => x.at <= now + 0.05)] || null;
     if (m === menu) return;
     const first = !menu;
     menu = m;
@@ -317,8 +322,8 @@
   function drawSubtitles() {
     const now = video.currentTime;
     // Each subtitle replaces the one before it, even if that one never said when to stop.
-    const i = subs.items.findLastIndex(s => s.steps.length && s.steps[0].at <= now);
-    const j = i < 0 ? -1 : subs.items[i].steps.findLastIndex(s => s.at <= now), step = j < 0 ? null : subs.items[i].steps[j];
+    const i = lastIndex(subs.items, s => s.steps.length && s.steps[0].at <= now);
+    const j = i < 0 ? -1 : lastIndex(subs.items[i].steps, s => s.at <= now), step = j < 0 ? null : subs.items[i].steps[j];
     const shown = step?.on && (!subs.hidden || step.forced) ? `${subs.stream} ${i} ${j}` : '';
     if (shown === subs.shown) return;
     subs.shown = shown; ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -416,7 +421,7 @@
   function choose(from, list) {
     if (opener === from) { closeChoices(); return; }
     opener = from;
-    $('choices').replaceChildren(...list.map(([label, checked, pick]) => {
+    fillWith($('choices'), list.map(([label, checked, pick]) => {
       const b = document.createElement('button');
       b.textContent = label; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', checked);
       b.addEventListener('click', () => { closeChoices(); pick(); });
@@ -542,7 +547,7 @@
   $('track').addEventListener('mousemove', e => {
     if (mode !== 'title') return;
     const r = $('ticks').getBoundingClientRect(), at = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), t = at * title.duration;
-    $('hint').textContent = `${clock(t)}${title.chapters.length > 1 ? ` · Chapter ${title.chapters.findLastIndex(c => c <= t) + 1}` : ''}`;
+    $('hint').textContent = `${clock(t)}${title.chapters.length > 1 ? ` · Chapter ${lastIndex(title.chapters, c => c <= t) + 1}` : ''}`;
     $('hint').style.left = `${8 + at * r.width}px`; $('hint').hidden = false;
   });
   $('track').addEventListener('mouseleave', () => { $('hint').hidden = true; });
@@ -594,7 +599,7 @@
       const discs = await api('GET', 'Discs');
       $('notice').hidden = discs.length > 0;
       if (!discs.length) $('notice').textContent = 'No DVD images found in your libraries. Add an .iso file or a VIDEO_TS folder and scan the library.';
-      $('discs').replaceChildren(...discs.map(d => {
+      fillWith($('discs'), discs.map(d => {
         const li = document.createElement('li'), b = document.createElement('button'), art = document.createElement('span');
         art.className = 'art';
         if (d.image) art.style.backgroundImage = `url("Items/${d.id}/Images/Primary?maxWidth=300")`; else art.textContent = 'DVD';

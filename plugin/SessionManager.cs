@@ -91,10 +91,10 @@ public sealed class SessionManager : IDisposable
     }
 
     /// <summary>
-    /// Finds a menu clip as MP4: either a finished file, or a conversion that can be followed while it runs.
+    /// Finds a menu clip as MP4 or WebM: either a finished file, or a conversion that can be followed while it runs.
     /// Clips are cached by content, so a revisited menu opens at once.
     /// </summary>
-    public async Task<(string? Path, ClipJob? Job)> GetClipAsync(DiscSession session, int id, CancellationToken cancellation)
+    public async Task<(string? Path, ClipJob? Job)> GetClipAsync(DiscSession session, int id, bool webm, CancellationToken cancellation)
     {
         var source = Path.Combine(session.Folder, $"seg{id}.vob");
         if (!File.Exists(source))
@@ -110,7 +110,7 @@ public sealed class SessionManager : IDisposable
             hash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellation).ConfigureAwait(false))[..32];
         }
 
-        var target = Path.Combine(_clipRoot, $"{hash}-{width}x{height}-2.mp4");
+        var target = Path.Combine(_clipRoot, $"{hash}-{width}x{height}-2.{(webm ? "webm" : "mp4")}");
         lock (_clips)
         {
             if (_clips.TryGetValue(target, out var running))
@@ -124,7 +124,7 @@ public sealed class SessionManager : IDisposable
                 return (target, null);
             }
 
-            var job = new ClipJob(_encoder.EncoderPath, source, target, Video(width, height), _logger);
+            var job = new ClipJob(_encoder.EncoderPath, source, target, webm, Video(width, height, webm), _logger);
             _clips[target] = job;
             job.Start();
             _ = job.Completion.ContinueWith(
@@ -141,8 +141,8 @@ public sealed class SessionManager : IDisposable
         }
     }
 
-    /// <summary>Streams a title as fragmented MP4, starting at the given second.</summary>
-    public async Task StreamTitleAsync(DiscSession session, JsonNode title, double start, int audio, string key, Stream output, CancellationToken cancellation)
+    /// <summary>Streams a title as fragmented MP4 or WebM, starting at the given second.</summary>
+    public async Task StreamTitleAsync(DiscSession session, JsonNode title, double start, int audio, string key, bool webm, Stream output, CancellationToken cancellation)
     {
         var (width, height) = Size((int)session.State!["height"]!, (bool)title["wide"]!);
         var ms = (long)(Math.Max(0, start) * 1000);
@@ -154,9 +154,9 @@ public sealed class SessionManager : IDisposable
         string[] ffmpegArgs =
         [
             "-v", "error", "-f", "mpeg", "-probesize", "20M", "-analyzeduration", "10M", "-i", "pipe:0",
-            "-map", "0:v:0", "-map", $"0:i:0x{audio:x}?", .. Video(width, height),
+            "-map", "0:v:0", "-map", $"0:i:0x{audio:x}?", .. Video(width, height, webm),
             // The stream can't describe a late start, so no frame reordering, and silence if sound starts later.
-            "-bf", "0", "-af", "aresample=async=1:first_pts=0", "-g", "48", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"
+            "-bf", "0", "-af", "aresample=async=1:first_pts=0", "-g", "48", .. Live(webm), "pipe:1"
         ];
         using var dump = DiscSession.Start(HelperPath(), dumpArgs, stdin: false);
         using var ffmpeg = DiscSession.Start(_encoder.EncoderPath, ffmpegArgs, stdin: true);
@@ -217,11 +217,17 @@ public sealed class SessionManager : IDisposable
         ? (wide ? 1024 : 768, 576)
         : (wide ? 854 : 640, 480);
 
-    private static string[] Video(int width, int height) =>
+    private static string[] Video(int width, int height, bool webm) =>
     [
-        "-vf", $"bwdif=mode=send_frame:deint=interlaced,scale={width}:{height},setsar=1", "-c:v", "libx264", "-preset", _preset, "-crf", "19",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ac", "2"
+        "-vf", $"bwdif=mode=send_frame:deint=interlaced,scale={width}:{height},setsar=1", "-pix_fmt", "yuv420p", "-ac", "2", .. webm
+            ? (string[])["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", _preset == "superfast" ? "8" : "5", "-threads", "4", "-crf", "10", "-b:v", "4M", "-c:a", "libopus", "-b:a", "160k"]
+            : ["-c:v", "libx264", "-preset", _preset, "-crf", "19", "-c:a", "aac", "-b:a", "192k"]
     ];
+
+    /// <summary>The container for video that is played while it's still being converted.</summary>
+    internal static string[] Live(bool webm) => webm
+        ? ["-cluster_time_limit", "500", "-live", "1", "-f", "webm"]
+        : ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4"];
 
     internal static string HelperPath()
     {

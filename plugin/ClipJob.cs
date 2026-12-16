@@ -7,7 +7,7 @@ namespace Jellyfin.Plugin.DiscMenus;
 /// Converts one menu clip. The fragmented partial file can be played while it grows, so a slow server
 /// shows the menu within moments; the finished file is then stored in a form that can be looped.
 /// </summary>
-public sealed class ClipJob(string ffmpeg, string source, string target, string[] videoArgs, ILogger logger)
+public sealed class ClipJob(string ffmpeg, string source, string target, bool webm, string[] videoArgs, ILogger logger)
 {
     private readonly string _partial = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
 
@@ -67,15 +67,15 @@ public sealed class ClipJob(string ffmpeg, string source, string target, string[
     {
         var clock = Stopwatch.StartNew();
         var size = new FileInfo(source).Length;
-        var finished = _partial + ".mp4";
+        var finished = _partial + (webm ? ".webm" : ".mp4");
         try
         {
             await RunAsync(
             [
                 "-nostdin", "-v", "error", "-y", "-f", "mpeg", "-i", source, "-map", "0:v:0", "-map", "0:a:0?", .. videoArgs,
-                "-g", "15", "-flush_packets", "1", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", _partial
+                "-g", "15", "-flush_packets", "1", .. SessionManager.Live(webm), _partial
             ]).ConfigureAwait(false);
-            await RunAsync(["-nostdin", "-v", "error", "-y", "-i", _partial, "-map", "0", "-c", "copy", "-movflags", "+faststart", finished]).ConfigureAwait(false);
+            await RunAsync(["-nostdin", "-v", "error", "-y", "-i", _partial, "-map", "0", "-c", "copy", .. webm ? (string[])[] : ["-movflags", "+faststart"], finished]).ConfigureAwait(false);
             File.Move(finished, target, true);
             logger.LogInformation("Converted a {Size} KB menu clip in {Seconds:F1} s", size / 1024, clock.Elapsed.TotalSeconds);
         }

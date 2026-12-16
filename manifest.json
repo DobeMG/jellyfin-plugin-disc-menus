@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.6.4.0",
+        "changelog": "Disc menus work in the Jellyfin Media Player app for PC. Its older browser couldn't run the menu page or play its video, which left a black screen.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.6.4.0/disc-menus_0.6.4.0.zip",
+        "checksum": "10a1711b0045c07513def02bcf288d0d",
+        "timestamp": "2026-12-16T04:03:48Z"
+      },
+      {
         "version": "0.6.3.0",
         "changelog": "A film that takes a while to start, such as a late scene on a slow server, no longer shows an error. The disc menu now waits up to two minutes with a loading message, and going back returns to the disc menu.",
         "targetAbi": "12.4.0.0",

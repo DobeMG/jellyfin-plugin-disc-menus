@@ -81,6 +81,14 @@
   document.addEventListener('ended', e => { if (overlay?.film?.shown && e.target instanceof HTMLVideoElement) overlay.film.ended = true; }, true);
   document.addEventListener('playing', e => { if (overlay?.film && e.target instanceof HTMLVideoElement) overlay.film.ended = false; }, true);
 
+  // Jellyfin Media Player shows films in a window of its own behind the page, so there is no video element to ask.
+  const desktop = window.api?.player;
+  function followDesktop(player) {
+    player.finished.connect(() => { if (overlay?.film?.shown && inPlayer()) overlay.film.ended = true; });
+    player.playing.connect(() => { if (overlay?.film) overlay.film.ended = false; });
+  }
+  if (desktop) followDesktop(desktop); else window.apiPromise?.then(api => followDesktop(api.player)).catch(() => {});
+
   function close() {
     if (!overlay) return;
     const { box, back, scroll } = overlay;
@@ -92,7 +100,7 @@
     close();
     const box = document.createElement('div'), frame = document.createElement('iframe');
     box.id = 'discMenusOverlay';
-    box.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#000';
+    box.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:100000;background:#000';
     frame.style.cssText = 'width:100%;height:100%;border:0;display:block';
     frame.title = 'Disc menu';
     frame.allow = 'autoplay; fullscreen; picture-in-picture';
@@ -109,7 +117,7 @@
     if (bypass || !(e.target instanceof Element)) return;
     const button = e.target.closest('[data-action="play"], [data-action="resume"]');
     if (!button) return;
-    const id = itemOf(button)?.replaceAll('-', '').toLowerCase();
+    const id = itemOf(button)?.replace(/-/g, '').toLowerCase();
     if (!id || !discs.has(id)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     open(id, button);

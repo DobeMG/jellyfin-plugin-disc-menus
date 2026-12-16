@@ -133,6 +133,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
     }
 
     [HttpGet("Sessions/{id}/Clips/{clip:int}.mp4")]
+    [HttpGet("Sessions/{id}/Clips/{clip:int}.webm")]
     [AllowAnonymous]
     public async Task<ActionResult> Clip(string id, int clip)
     {
@@ -146,10 +147,10 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         {
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                var (path, job) = await sessions.GetClipAsync(session, clip, HttpContext.RequestAborted).ConfigureAwait(false);
+                var (path, job) = await sessions.GetClipAsync(session, clip, WantsWebm, HttpContext.RequestAborted).ConfigureAwait(false);
                 if (path is not null)
                 {
-                    return PhysicalFile(path, "video/mp4", true);
+                    return PhysicalFile(path, VideoType, true);
                 }
 
                 if (job is null)
@@ -166,7 +167,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
                 await using (file.ConfigureAwait(false))
                 {
                     AllowSlowViewers();
-                    Response.ContentType = "video/mp4";
+                    Response.ContentType = VideoType;
                     Response.Headers.CacheControl = "no-store";
                     await job.FollowAsync(file, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
                     return new EmptyResult();
@@ -211,6 +212,7 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
     }
 
     [HttpGet("Sessions/{id}/Title.mp4")]
+    [HttpGet("Sessions/{id}/Title.webm")]
     [AllowAnonymous]
     public async Task<ActionResult> Title(string id, [FromQuery] double start = 0, [FromQuery] int audio = 0x80, [FromQuery] string key = "")
     {
@@ -221,11 +223,15 @@ public class DiscMenusController(SessionManager sessions, ILibraryManager librar
         }
 
         AllowSlowViewers();
-        Response.ContentType = "video/mp4";
+        Response.ContentType = VideoType;
         Response.Headers.CacheControl = "no-store";
-        await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), key, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+        await sessions.StreamTitleAsync(session, title, double.IsFinite(start) ? start : 0, Math.Clamp(audio, 0, 0x1ff), key, WantsWebm, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
         return new EmptyResult();
     }
+
+    private bool WantsWebm => Request.Path.Value!.EndsWith(".webm", StringComparison.OrdinalIgnoreCase);
+
+    private string VideoType => WantsWebm ? "video/webm" : "video/mp4";
 
     private async Task<JsonObject?> DescribeFilmAsync(Disc disc, Jellyfin.Database.Implementations.Entities.User user)
     {
