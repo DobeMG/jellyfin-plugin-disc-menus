@@ -61,6 +61,11 @@
     const film = overlay?.film;
     if (!film) return false;
     if (inPlayer()) {
+      if (!film.shown) {
+        // Hand the keyboard to Jellyfin's player too, and never leave it behind a full screen frame.
+        overlay.frame.blur(); window.focus();
+        if (document.fullscreenElement === overlay.frame) document.exitFullscreen();
+      }
       film.shown = true; overlay.box.style.visibility = 'hidden'; document.documentElement.style.overflow = overlay.scroll;
       return true;
     }

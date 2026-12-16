@@ -22,6 +22,7 @@
     const r = await fetch('DiscMenus/' + path, { method, keepalive: method === 'DELETE', headers: { Authorization: `MediaBrowser Token="${token}"` } });
     if (r.status === 401) throw new Error('Sign in to Jellyfin in this browser first, then reload this page.');
     if (r.status === 404 && session) throw new Error('This disc was closed after being idle. Open it again.');
+    if (r.status === 503) throw new Error('Jellyfin is still starting. Wait a minute and try again.');
     const body = r.status === 204 ? null : await r.json().catch(() => null);
     if (!r.ok) throw new Error(body?.message || `The server returned an error (${r.status}).`);
     return body;
@@ -377,7 +378,14 @@
   // ---- controls -----------------------------------------------------------
   const toggle = () => { if (video.paused) start(); else video.pause(); };
   const discMenu = () => command(`Menu?at=${position().toFixed(2)}`);
-  const full = () => document.fullscreenElement ? document.exitFullscreen() : $('player').requestFullscreen();
+  // Inside Jellyfin the whole page goes full screen. If only this frame did, Jellyfin's own player would appear
+  // behind it when a film is a separate file, and couldn't be clicked.
+  const screenDoc = embedded ? window.parent.document : document;
+  let madeFull = false;
+  function full() {
+    if (screenDoc.fullscreenElement) { screenDoc.exitFullscreen(); return; }
+    (embedded ? screenDoc.documentElement : $('player')).requestFullscreen().then(() => { madeFull = true; }, () => toast("Full screen isn't available here."));
+  }
   function clock(t) {
     t = Math.max(0, Math.floor(t));
     const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
@@ -555,7 +563,8 @@
     closeChoices(); mode = 'idle'; session = null; title = null; menu = null;
     if (document.pictureInPictureElement) document.exitPictureInPicture();
     video.pause(); video.removeAttribute('src'); delete video.dataset.clip; video.load();
-    if (document.fullscreenElement) document.exitFullscreen();
+    if (madeFull && screenDoc.fullscreenElement) screenDoc.exitFullscreen();
+    madeFull = false;
     $('start').hidden = $('loading').hidden = $('toast').hidden = true; $('player').hidden = true; $('library').hidden = false; document.title = 'Disc Menus';
     if (id) api('DELETE', `Sessions/${id}`).catch(() => {});
     if (embedded) tell('close');

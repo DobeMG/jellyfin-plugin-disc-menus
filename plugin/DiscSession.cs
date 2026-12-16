@@ -78,9 +78,9 @@ public sealed class DiscSession : IDisposable
                 process.Kill(true);
             }
         }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
         {
-            // Already gone.
+            // Already gone, or going.
         }
     }
 
