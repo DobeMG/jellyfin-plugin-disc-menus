@@ -52,7 +52,10 @@
       if (subtitle !== undefined) query.set('subtitleStreamIndex', subtitle);
       const r = await fetch(new URL(`Sessions/${here.Id}/Playing?${query}`, root), { method: 'POST', headers });
       if (!r.ok) throw new Error(r.status);
-      setTimeout(() => { if (overlay === mine && mine.film && !mine.film.shown) { mine.film = null; toDisc('failed'); } }, 15000);
+      // A slow server can need a minute to start far into a film, so say so first and give up much later.
+      const film = mine.film, waiting = () => overlay === mine && mine.film === film && !film.shown;
+      setTimeout(() => { if (waiting()) toDisc('slow'); }, 10000);
+      setTimeout(() => { if (waiting()) { mine.film = null; toDisc('failed'); } }, 120000);
     } catch { if (overlay === mine) { mine.film = null; toDisc('failed'); } }
   }
 

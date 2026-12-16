@@ -6,7 +6,7 @@
     <TargetFramework Condition="$(JellyfinVersion.StartsWith('12.'))">net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.6.2.0</Version>
+    <Version>0.6.3.0</Version>
     <RootNamespace>Jellyfin.Plugin.DiscMenus</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

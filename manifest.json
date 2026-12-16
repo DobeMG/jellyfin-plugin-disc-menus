@@ -8,6 +8,14 @@
     "description": "Plays DVD images (ISO files and VIDEO_TS folders) with their original menus, scene selection and special features.",
     "versions": [
       {
+        "version": "0.6.3.0",
+        "changelog": "A film that takes a while to start, such as a late scene on a slow server, no longer shows an error. The disc menu now waits up to two minutes with a loading message, and going back returns to the disc menu.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/DobeMG/jellyfin-plugin-disc-menus/releases/download/v0.6.3.0/disc-menus_0.6.3.0.zip",
+        "checksum": "a076c0383ed6df5492840661b96940a2",
+        "timestamp": "2026-12-16T01:39:33Z"
+      },
+      {
         "version": "0.6.2.0",
         "changelog": "Scene selection now works on menu-only DVD images whose film has been removed, instead of showing \"Expected NAV packet but none found\". Scenes also start at the exact chapter times of the separate film.",
         "targetAbi": "12.4.0.0",

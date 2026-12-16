@@ -42,7 +42,7 @@
       const reply = await api('POST', `Sessions/${session}/${path}`);
       if (session && reply.state.end !== 'stay') enter(reply.state);
     } catch (e) { toast(e.message); } finally {
-      clearTimeout(spin); $('spinner').hidden = true; busy = false; pressed = false; draw();
+      clearTimeout(spin); $('spinner').hidden = !away; busy = false; pressed = false; draw();
     }
   }
 
@@ -135,9 +135,10 @@
 
   addEventListener('message', async e => {
     if (!embedded || e.source !== window.parent || e.origin !== location.origin || !away) return;
+    if (e.data?.discMenus === 'slow') toast('Jellyfin is still preparing the film. This can take a minute.', 110000);
     if (e.data?.discMenus === 'failed') { away = false; $('spinner').hidden = true; state ? await command('Menu') : close(); toast("Jellyfin's player didn't start the film."); }
     if (e.data?.discMenus !== 'back') return;
-    away = false; $('player').focus(); wake();
+    away = false; $('toast').hidden = true; $('player').focus(); wake();
     // A film that ended continues as the disc says, usually to a menu. One that was stopped goes to the menu.
     await command(e.data.ended && state.end === 'title' ? 'Finish' : 'Menu');
     $('spinner').hidden = mode !== 'idle';
@@ -483,7 +484,7 @@
         // Some discs send the viewer somewhere else first; then just follow the disc.
         if (next.end === 'title' && next.next.title === film) { next.segments = []; next.next.start = reply.resume; }
         enter(next);
-      } catch (e) { if (session === id) { enter(reply.state); toast(`${e.message} Here's the disc menu instead.`); } } finally { $('spinner').hidden = true; }
+      } catch (e) { if (session === id) { enter(reply.state); toast(`${e.message} Here's the disc menu instead.`); } } finally { $('spinner').hidden = !away; }
     });
   }
   function endAsking() { $('resume').hidden = true; $('player').classList.remove('asking'); }
@@ -496,10 +497,10 @@
   // Stays up until the next screen.
   function notice(text) { clearTimeout(toastTimer); $('toast').textContent = text; $('toast').hidden = false; }
 
-  function toast(text) {
+  function toast(text, time = 5000) {
     if (!session) { $('notice').textContent = text; $('notice').hidden = false; return; }
     $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, time);
   }
 
   document.addEventListener('keydown', e => {
